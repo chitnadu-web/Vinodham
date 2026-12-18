@@ -22,8 +22,7 @@ internal class SubtitlePlaybackClock {
         }
         val previousReading = read(now)
         if (nextRate != rate) {
-            val reading = maxOf(position, previousReading)
-            reanchor(reading, now, nextRate, reading)
+            reanchor(position, now, nextRate, position)
             return
         }
         if (last == position) return

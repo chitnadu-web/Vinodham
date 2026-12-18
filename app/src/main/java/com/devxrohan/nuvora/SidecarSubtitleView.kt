@@ -66,7 +66,7 @@ internal fun SidecarSubtitleView(
         val frame = minOf(maxWidth.value, maxHeight.value)
         val fontSize = frame / subtitleRelativeScale(settings.subtitleSize)
         val margin = (frame * 0.06).dp
-        val bottom by animateDpAsState(maxOf(margin + (frame * settings.subtitleRaise).dp, controlInset + margin / 2), label = "Caption position")
+        val bottom by animateDpAsState(maxOf(margin, controlInset + margin / 2) + (frame * settings.subtitleRaise).dp, label = "Caption position")
         val groups = remember(cues) { cues.groupBy(SubtitleCue::placement) }
         val side = maxWidth * 0.05f
         groups.forEach { (place, lines) ->

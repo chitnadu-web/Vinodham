@@ -30,6 +30,7 @@ internal fun SubtitleStylePanel(
     repository: SettingsRepository,
     modifier: Modifier = Modifier,
     preview: Boolean = false,
+    delayControl: (@Composable () -> Unit)? = null,
 ) {
     val defaults = defaultSubtitleSettings
     val positions = listOf(0f, 0.05f, 0.10f, 0.15f, 0.20f)
@@ -66,6 +67,7 @@ internal fun SubtitleStylePanel(
                 label = { if (it == 0f) "Bottom" else "Raised ${(it * 100).roundToInt()}%" },
                 choose = repository::setSubtitleRaise, reset = { repository.setSubtitleRaise(defaults.subtitleRaise) })
         }
+        if (delayControl != null) item("delay") { delayControl() }
         item("next-title") {
             Column(Modifier.padding(top = 12.dp, bottom = 4.dp)) {
                 Text(appStringResource(R.string.app_text_next_playback), style = MaterialTheme.typography.titleSmall)
