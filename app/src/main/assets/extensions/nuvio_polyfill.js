@@ -87,22 +87,17 @@
   };
 
   // ----------------------------------------------------------------- timers
-  // QuickJS has no event loop of its own here; the host pumps __nuvio_tick()
-  // so setTimeout/setInterval behave like the real thing (15 of the 61 real
-  // providers use them for retries and rate limiting).
-  //
-  // Timers keep the run's own time, which the host passes to __nuvio_tick:
-  // it stops while the app clears a bot check for the run, so a scraper's own
-  // timeout doesn't run out while it waits on one.
+  // QuickJS asks for the next timer when its promise queue is idle.
   var timers = {};
   var timerSeq = 0;
-  var runTime = 0;
+  var startedAt = Date.now();
+  function elapsedTime() { return Math.max(0, Date.now() - startedAt); }
   G.setTimeout = function (fn, delay) {
     var id = ++timerSeq;
     var args = Array.prototype.slice.call(arguments, 2);
     timers[id] = {
       fn: fn,
-      due: runTime + (Number(delay) || 0),
+      due: elapsedTime() + Math.max(0, Number(delay) || 0),
       interval: null,
       args: args
     };
@@ -112,7 +107,7 @@
     var id = ++timerSeq;
     var every = Math.max(1, Number(delay) || 0);
     var args = Array.prototype.slice.call(arguments, 2);
-    timers[id] = { fn: fn, due: runTime + every, interval: every, args: args };
+    timers[id] = { fn: fn, due: elapsedTime() + every, interval: every, args: args };
     return id;
   };
   G.clearTimeout = function (id) { delete timers[id]; };
@@ -120,16 +115,22 @@
   G.setImmediate = function (fn) { return G.setTimeout(fn, 0); };
   G.clearImmediate = G.clearTimeout;
   G.queueMicrotask = function (fn) { Promise.resolve().then(fn); };
-  G.__nuvio_tick = function (now) {
-    if (typeof now === 'number') runTime = now;
+  G.__nuvio_tick = function () {
+    var runTime = elapsedTime();
     var ids = Object.keys(timers);
+    var fired = false;
     for (var i = 0; i < ids.length; i++) {
       var t = timers[ids[i]];
       if (!t || t.due > runTime) continue;
+      fired = true;
       if (t.interval) { t.due = runTime + t.interval; } else { delete timers[ids[i]]; }
       try { t.fn.apply(null, t.args); } catch (e) { console.error('timer', e && e.message); }
     }
-    return Object.keys(timers).length;
+    var next = Object.keys(timers).reduce(function (due, id) {
+      return Math.min(due, timers[id].due);
+    }, Infinity);
+    if (fired) return 0;
+    return isFinite(next) ? Math.max(0, Math.ceil(next - elapsedTime())) : -1;
   };
 
   // ----------------------------------------------------------------- base64
@@ -820,6 +821,7 @@
     this.redirected = !!raw.redirected;
     this.type = 'basic';
     this._body = raw.body == null ? '' : String(raw.body);
+    this._bodyBase64 = typeof raw.bodyBase64 === 'string' ? raw.bodyBase64 : null;
     this.bodyUsed = false;
   }
   NuvioResponse.prototype.text = function () { this.bodyUsed = true; return Promise.resolve(this._body); };
@@ -835,13 +837,19 @@
   NuvioResponse.prototype.arrayBuffer = function () {
     var body = this._body;
     this.bodyUsed = true;
+    if (this._bodyBase64 !== null) {
+      var binary = G.atob(this._bodyBase64);
+      var bytes = new Uint8Array(binary.length);
+      for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return Promise.resolve(bytes.buffer);
+    }
     return Promise.resolve(utf8ToBytes(body).buffer);
   };
   NuvioResponse.prototype.blob = NuvioResponse.prototype.arrayBuffer;
   NuvioResponse.prototype.clone = function () {
     return new NuvioResponse({
       ok: this.ok, status: this.status, statusText: this.statusText,
-      url: this.url, headers: this.headers._map, body: this._body
+      url: this.url, headers: this.headers._map, body: this._body, bodyBase64: this._bodyBase64, redirected: this.redirected
     });
   };
   G.Response = NuvioResponse;
@@ -873,6 +881,7 @@
     }
 
     var body = init.body;
+    var bodyBase64;
     if (body && typeof body !== 'string') {
       if (body instanceof NuvioSearchParams) {
         body = body.toString();
@@ -880,7 +889,13 @@
           headers['Content-Type'] = 'application/x-www-form-urlencoded';
         }
       } else if (body instanceof Uint8Array || body instanceof ArrayBuffer) {
-        body = bytesToUtf8(toU8(body));
+        var binary = toU8(body);
+        var chunks = [];
+        for (var i = 0; i < binary.length; i += 8192) {
+          chunks.push(String.fromCharCode.apply(null, binary.subarray(i, i + 8192)));
+        }
+        bodyBase64 = G.btoa(chunks.join(''));
+        body = null;
       } else {
         try { body = JSON.stringify(body); } catch (e) { body = String(body); }
       }
@@ -932,6 +947,7 @@
         method: (init.method || 'GET').toUpperCase(),
         headers: headers,
         body: body === undefined ? null : body,
+        bodyBase64: bodyBase64,
         follow: init.redirect !== 'manual'
       }));
     });
@@ -1162,7 +1178,8 @@
     for (var i = 0; i < this._nodes.length; i++) {
       var el = nodeHandle(this._doc, this._nodes[i]);
       var r = fn.call(el, i, el);
-      if (r !== undefined && r !== null) out.push(r);
+      if (Array.isArray(r)) out = out.concat(r);
+      else if (r !== undefined && r !== null) out.push(r);
     }
     var wrapped = new Selection(this._doc, []);
     wrapped.length = out.length;
@@ -1201,7 +1218,13 @@
         doc: this._doc, context: this._nodes[i], selector: selector
       })));
     }
-    return new Selection(this._doc, all);
+    return new Selection(this._doc, Array.from(new Set(all)));
+  };
+  Selection.prototype.has = function (selector) {
+    var self = this;
+    return this.filter(function (_, node) {
+      return new Selection(self._doc, [node.__nuvioNode]).find(selector).length > 0;
+    });
   };
   function relation(kind) {
     return function (selector) {
@@ -1229,7 +1252,7 @@
       return described.length ? described[0].attrs : {};
     }
     var v = domCall('nuvio_dom_attr', { doc: this._doc, node: this._nodes[0], name: name });
-    return (v === '' || v === null || v === '__NUVIO_NONE__') ? undefined : v;
+    return (v === null || v === '__NUVIO_NONE__') ? undefined : v;
   };
   Selection.prototype.prop = function (name) {
     if (String(name).toLowerCase() === 'tagname') {
@@ -1264,10 +1287,13 @@
     return domCall('nuvio_dom_html', { doc: this._doc, node: this._nodes[0] });
   };
   Selection.prototype.add = function (other) {
-    return new Selection(this._doc, this._nodes.concat(idsOf(other, this._doc)));
+    return new Selection(this._doc, Array.from(new Set(this._nodes.concat(idsOf(other, this._doc)))));
   };
   Selection.prototype.slice = function (a, b) { return new Selection(this._doc, this._nodes.slice(a, b)); };
-  Selection.prototype.remove = function () { return this; };
+  Selection.prototype.remove = function () {
+    domCall('nuvio_dom_remove', { doc: this._doc, nodes: this._nodes });
+    return this;
+  };
   Selection.prototype.index = function () {
     var ids = JSON.parse(domCall('nuvio_dom_relation', {
       doc: this._doc, nodes: this._nodes.slice(0, 1), kind: 'index', selector: null

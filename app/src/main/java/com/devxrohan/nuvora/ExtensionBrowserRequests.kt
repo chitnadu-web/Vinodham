@@ -7,11 +7,9 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import org.json.JSONObject
 import org.jsoup.Jsoup
-import java.net.InetAddress
 import java.net.Proxy
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
@@ -107,27 +105,6 @@ internal fun sameOriginPageMove(address: HttpUrl, code: Int, location: String?):
     if (!next.isHttps || next.host != address.host || next.port != address.port ||
         next.username.isNotEmpty() || next.password.isNotEmpty()) return null
     return next.newBuilder().fragment(null).build()
-}
-
-internal fun publicExtensionPage(raw: String?): HttpUrl? = raw?.takeIf { it.length in 1..8192 }
-    ?.toHttpUrlOrNull()?.takeIf { url ->
-        val host = url.host.trimEnd('.')
-        url.isHttps && url.port == 443 && url.username.isEmpty() && url.password.isEmpty() &&
-            host.contains('.') && host.any(Char::isLetter) &&
-            !host.endsWith(".local", true) && !host.endsWith(".localhost", true)
-    }
-
-internal fun isPublicBrowserAddress(address: InetAddress): Boolean {
-    if (address.isAnyLocalAddress || address.isLoopbackAddress || address.isLinkLocalAddress ||
-        address.isSiteLocalAddress || address.isMulticastAddress) return false
-    val bytes = address.address
-    val first = bytes[0].toInt() and 255
-    val second = bytes[1].toInt() and 255
-    return when (bytes.size) {
-        4 -> first in 1..223 && !(first == 100 && second in 64..127) && !(first == 198 && second in 18..19)
-        16 -> first in 0x20..0x3f
-        else -> false
-    }
 }
 
 internal fun extensionPageMedia(origin: HttpUrl, html: String): List<String> {

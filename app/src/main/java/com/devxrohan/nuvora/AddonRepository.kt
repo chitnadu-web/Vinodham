@@ -5,6 +5,7 @@ import okio.ByteString.Companion.encodeUtf8
 import android.content.Context
 import android.util.LruCache
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
@@ -37,6 +38,7 @@ internal data class AddonCatalog(
 internal data class InstalledAddon(val address: String, val manifest: JSONObject, val enabled: Boolean, val error: String? = null) {
     val name get() = manifest.optString("name", manifest.optString("id"))
     val description get() = manifest.optString("description")
+    val streamOrigin get() = address.encodeUtf8().sha256().hex()
     val catalogs get() = manifest.objects("catalogs").mapNotNull { row ->
         val type = row.text("type") ?: return@mapNotNull null
         val id = row.text("id") ?: return@mapNotNull null
@@ -61,27 +63,15 @@ internal data class InstalledAddon(val address: String, val manifest: JSONObject
         }
     }
 
-    fun requestTypes(resource: String, type: String, id: String): List<String> {
-        if (!hasResource(resource)) return emptyList()
-        val entry = manifest.objects("resources").firstOrNull { it.text("name") == resource }
-        val prefixes = manifest.stringList("idPrefixes") + entry?.stringList("idPrefixes").orEmpty()
-        if (prefixes.isNotEmpty() && prefixes.none { id.startsWith(it, ignoreCase = true) }) return emptyList()
-
-        val aliases = when (val name = type.trim().lowercase()) {
-            "series", "tv", "show" -> (listOf(name) + listOf("series", "tv", "show")).distinct()
-            "movie", "film" -> (listOf(name) + listOf("movie", "film")).distinct()
-            "other" -> listOf("other", "movie", "series")
-            "" -> listOf("movie")
-            else -> listOf(name)
-        }
-        val resourceTypes = entry?.stringList("types").orEmpty().map { it.lowercase() }
-        val manifestTypes = manifest.stringList("types").map { it.lowercase() }
-        val matches = aliases.filter { it in resourceTypes }.ifEmpty { aliases.filter { it in manifestTypes } }
-        return if (resourceTypes.isEmpty() && manifestTypes.isEmpty()) aliases.take(1) else matches
-    }
+    fun requestTypes(resource: String, type: String, id: String): List<String> = manifest.stremioRequestTypes(resource, type, id)
 
     fun json() = JSONObject().put("address", address).put("manifest", manifest).put("enabled", enabled).put("error", error)
 }
+
+internal fun InstalledAddon.catalogKey(catalog: AddonCatalog): String = "$streamOrigin|${catalog.type}|${catalog.id}"
+
+internal fun InstalledAddon.matchesMainCatalog(key: String?): Boolean =
+    key != null && (key == streamOrigin || key.substringBefore('|') == streamOrigin)
 
 internal data class AddonMedia(
     val owner: InstalledAddon,
@@ -109,12 +99,25 @@ internal class AddonRepository(context: Context) {
     private val mutations = Mutex()
     private val refreshes = Mutex()
     private val cache = LruCache<String, Cached>(120)
+    private data class SourceCacheKey(
+        val manifest: String, val address: String, val type: String, val candidates: List<String>,
+    )
+    private data class CachedAddonSources(val expires: Long, val streams: List<StreamResult>)
+    private val parsedSources = LruCache<SourceCacheKey, CachedAddonSources>(120)
+    private val sourceRequests = RequestCoalescer<Pair<SourceCacheKey, Boolean>, List<StreamResult>>()
     private var directory: Pair<Long, List<CommunityAddon>>? = null
     private val autoBackoff = AutomaticRepositoryBackoff()
     private val metadataClient = AppNetwork.repositoryClient(context, 20)
     private val jsonRequests = RequestCoalescer<String, JSONObject?>()
     private val client = AppNetwork.builder().callTimeout(45, TimeUnit.SECONDS).build()
     val installed = state.asStateFlow()
+    private val mainCatalog = MutableStateFlow(preferences.getString("main_catalog", null))
+    val preferredCatalog = mainCatalog.asStateFlow()
+
+    fun setMainCatalog(key: String?) {
+        preferences.edit().putString("main_catalog", key).apply()
+        mainCatalog.value = key
+    }
 
     suspend fun community(refresh: Boolean): List<CommunityAddon> {
         val now = android.os.SystemClock.elapsedRealtime()
@@ -266,6 +269,24 @@ internal class AddonRepository(context: Context) {
             ?.mapNotNull { row -> media(addon, catalog.type, row) }.orEmpty().distinctBy { it.type to it.id }
     }
 
+    suspend fun imdbRating(item: MediaItem): Double? {
+        item.imdbRating?.let { return it }
+        val type = if (item.kind == MediaKind.movie) "movie" else if (item.kind in setOf(MediaKind.series, MediaKind.anime)) "series" else return null
+        val imdb = item.imdbId?.takeIf { it.matches(Regex("tt[0-9]+")) }
+        val id = imdb ?: run {
+            val catalog = cinemeta.catalogs.firstOrNull { it.type == type && it.searchable } ?: return null
+            val matches = browse(cinemeta, catalog, term = item.title).filter {
+                foldForSearch(it.item.title) == foldForSearch(item.title) &&
+                    (item.year == null || it.item.year == item.year)
+            }.distinctBy { it.id }
+            val match = matches.singleOrNull() ?: return null
+            match.item.imdbRating?.let { return it }
+            match.id.takeIf { it.matches(Regex("tt[0-9]+")) } ?: return null
+        }
+        return request(endpoint(cinemeta, "meta", type, id), ttl = 86_400_000, metadata = true)
+            ?.optJSONObject("meta")?.text("imdbRating")?.toDoubleOrNull()?.takeIf { it.isFinite() && it in 0.0..10.0 }
+    }
+
     suspend fun publicCatalogSuggestions(term: String): List<String> = coroutineScope {
         cinemeta.catalogs.map { catalog -> async {
             val url = endpoint(cinemeta, "catalog", catalog.type, catalog.id, mapOf("search" to term))
@@ -283,34 +304,117 @@ internal class AddonRepository(context: Context) {
         } }.flatMap { it.await() }.distinctBy(::foldForSearch).rankSearchTitles(term) { it }.take(10)
     }
 
-    suspend fun search(term: String, selected: Set<String>? = null): List<AddonMedia> {
-        val targets = state.value.filter {
+    fun recordSourceUse(origin: String) {
+        preferences.edit().putInt("played:$origin", (sourceUsage(origin) + 1).coerceAtMost(10_000)).apply()
+    }
+
+    private fun sourceUsage(origin: String): Int = preferences.getInt("played:$origin", 0)
+
+    suspend fun search(
+        term: String, selected: Set<String>? = null, providerOrder: List<String> = emptyList(),
+        onResults: ((List<AddonMedia>) -> Unit)? = null,
+    ): List<AddonMedia> = coroutineScope {
+        val installed = state.value
+        val preferredKey = mainCatalog.value
+        val active = if (preferredKey == null) installed else catalogAddons(installed)
+        val preferred = active.firstOrNull { it.enabled && it.hasResource("catalog") && it.matchesMainCatalog(preferredKey) }
+        val targets = if (preferred != null) {
+            preferred.catalogs.filter { catalog ->
+                (selected == null || preferred.address in selected) && catalog.searchable &&
+                    catalog.requiredOptions.all { it == "search" }
+            }.map { preferred to it }
+        } else installed.filter {
             it.enabled && it.hasResource("catalog") && (selected == null || it.address in selected)
         }.flatMap { addon ->
             addon.catalogs.filter { it.searchable && it.requiredOptions.all { option -> option == "search" } }
                 .map { addon to it }
         }.ifEmpty {
-            if (selected == null || cinemeta.address in selected) cinemeta.catalogs.map { cinemeta to it } else emptyList()
+            val disabled = installed.any { !it.enabled && it.manifest.text("id") == cinemeta.manifest.text("id") }
+            if (!disabled && (selected == null || cinemeta.address in selected)) cinemeta.catalogs.map { cinemeta to it }
+            else emptyList()
         }
-        val results = acrossAddons(targets) { (addon, catalog) -> browse(addon, catalog, term = term) }
-            .flatten().distinctBy { it.type to it.id }
-        return rankAddonResults(results, term)
+        val slots = Semaphore(4)
+        val arrivals = kotlinx.coroutines.channels.Channel<List<AddonMedia>>(capacity = 4)
+        val results = linkedMapOf<Pair<String, String>, AddonMedia>()
+        targets.sortedBy { providerOrder.searchOrder(it.first.address) }.forEach { (addon, catalog) ->
+            launch {
+                val found = slots.withPermit {
+                    try { withTimeoutOrNull(8_000) { browse(addon, catalog, term = term) }.orEmpty() }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { emptyList() }
+                }
+                arrivals.send(found)
+            }
+        }
+        repeat(targets.size) {
+            val batch = rankAddonResults(arrivals.receive(), term)
+            var changed = false
+            batch.forEach { item ->
+                val id = item.type to item.id
+                val previous = results[id]
+                if (previous == null || providerOrder.searchOrder(item.owner.address) < providerOrder.searchOrder(previous.owner.address)) {
+                    results[id] = item
+                    changed = true
+                }
+            }
+            if (changed) onResults?.invoke(results.values.sortedBy { providerOrder.searchOrder(it.owner.address) })
+        }
+        val ranked = if (onResults == null) rankAddonResults(results.values.toList(), term) else results.values.toList()
+        ranked.sortedBy { providerOrder.searchOrder(it.owner.address) }
     }
 
     suspend fun describe(media: AddonMedia): Pair<AddonMedia, List<AddonEpisode>> {
         if (media.catalogEpisodes.isNotEmpty()) return media to media.catalogEpisodes
         val candidates = (listOf(media.owner) + state.value.filter(InstalledAddon::enabled)
             + if (media.id.startsWith("tt")) listOf(cinemeta) else emptyList()).distinctBy(InstalledAddon::address)
-        for (addon in candidates) {
-            val isOwner = addon.address == media.owner.address
-            if (!isOwner && media.item.kind in setOf(MediaKind.movie, MediaKind.livestream)) break
-            val types = addon.requestTypes("meta", media.type, media.id)
-            if (types.isEmpty()) continue
-            val info = withTimeoutOrNull(if (addon.address == media.owner.address) 45_000 else 12_000) {
-                types.firstSuccessful { type ->
-                    request(endpoint(addon, "meta", type, media.id), ttl = 2_700_000)?.optJSONObject("meta")
+        suspend fun metadata(addon: InstalledAddon) = withTimeoutOrNull(8_000) {
+            addon.requestTypes("meta", media.type, media.id).firstSuccessful { type ->
+                request(endpoint(addon, "meta", type, media.id), ttl = 2_700_000)?.optJSONObject("meta")
+            }
+        }
+        val matched = coroutineScope {
+            val owner = async { metadata(media.owner) }
+            val fallback = async {
+                if (media.item.kind in setOf(MediaKind.movie, MediaKind.livestream)) return@async null
+                kotlinx.coroutines.delay(500)
+                val alternatives = candidates.drop(1).filter { it.requestTypes("meta", media.type, media.id).isNotEmpty() }
+                val pending = kotlinx.coroutines.channels.Channel<Pair<InstalledAddon, JSONObject>?>(capacity = 3)
+                val slots = Semaphore(3)
+                coroutineScope {
+                    val tasks = alternatives.map { addon ->
+                        launch {
+                            pending.send(slots.withPermit {
+                                metadata(addon)?.takeIf { it.objects("videos").isNotEmpty() }?.let { addon to it }
+                            })
+                        }
+                    }
+                    try {
+                        repeat(tasks.size) { pending.receive()?.let { return@coroutineScope it } }
+                        null
+                    } finally { tasks.forEach { it.cancel() } }
                 }
-            } ?: continue
+            }
+            val main = withTimeoutOrNull(1_500) { owner.await() }
+            if (main != null && (main.objects("videos").isNotEmpty() ||
+                    media.item.kind in setOf(MediaKind.movie, MediaKind.livestream))) {
+                fallback.cancel()
+                media.owner to main
+            } else {
+                val alternative = withTimeoutOrNull(8_000) { fallback.await() }
+                if (alternative != null) {
+                    val ownerInfo = if (owner.isCompleted) owner.await() else main
+                    owner.cancel()
+                    if (ownerInfo != null && ownerInfo.objects("videos").isNotEmpty()) media.owner to ownerInfo
+                    else alternative
+                } else {
+                    fallback.cancel()
+                    owner.await()?.let { media.owner to it }
+                }
+            }
+        }
+        if (matched != null) {
+            val (addon, info) = matched
+            val isOwner = addon.address == media.owner.address
             val type = info.text("type") ?: media.type
             val episodes = info.objects("videos").mapNotNull(AddonEpisode::from)
                 .filter { type !in listOf("movie", "film") || it.episode != null }
@@ -331,8 +435,8 @@ internal class AddonRepository(context: Context) {
 
     fun ownStreamAddon(media: AddonMedia): InstalledAddon? {
         val describer = media.describingAddon ?: media.owner
-        return state.value.firstOrNull { it.enabled && it.address == describer.address }
-            ?.takeIf { it.requestTypes("stream", media.type, media.id).isNotEmpty() }
+        return state.value.filter { it.enabled && it.requestTypes("stream", media.type, media.id).isNotEmpty() }
+            .maxWithOrNull(compareBy<InstalledAddon> { sourceUsage(it.streamOrigin) }.thenBy { it.address == describer.address })
     }
 
     suspend fun ownSources(media: AddonMedia, video: String, season: Int?, episode: Int?): List<StreamResult> {
@@ -342,32 +446,50 @@ internal class AddonRepository(context: Context) {
 
     suspend fun refreshSources(
         media: AddonMedia, video: String, season: Int?, episode: Int?, expired: StreamResult,
+    ): List<StreamResult> = originSources(media, video, season, episode, expired, refresh = true)
+
+    suspend fun originSources(media: AddonMedia, video: String, season: Int?, episode: Int?,
+        saved: StreamResult, refresh: Boolean): List<StreamResult> {
+        val origin = saved.addonOrigin ?: return emptyList()
+        val addon = state.value.firstOrNull { it.enabled && it.streamOrigin == origin } ?: return emptyList()
+        return withTimeoutOrNull(12_000) { resolveAddonSources(addon, media, video, season, episode, refresh) }.orEmpty()
+    }
+
+    private fun eligibleStreamAddons(media: AddonMedia, video: String, season: Int?, episode: Int?): List<InstalledAddon> {
+        val ids = addonSourceIds(media.id, video, media.item, season, episode)
+        return state.value.filter { addon ->
+            addon.enabled && ids.any { addon.requestTypes("stream", media.type, it).isNotEmpty() }
+        }.sortedWith(compareByDescending<InstalledAddon> { sourceUsage(it.streamOrigin) }
+            .thenByDescending { it.address == (media.describingAddon ?: media.owner).address })
+    }
+
+    suspend fun firstSources(
+        media: AddonMedia, video: String, season: Int?, episode: Int?, completedOrigins: MutableSet<String>,
     ): List<StreamResult> {
-        val origin = expired.addonOrigin ?: return emptyList()
-        val addon = state.value.firstOrNull { it.enabled && it.address.encodeUtf8().sha256().hex() == origin }
-            ?: return emptyList()
-        return resolveAddonSources(addon, media, video, season, episode, refresh = true)
+        val finished = mutableSetOf<InstalledAddon>()
+        return firstPlayableProviderBatch(eligibleStreamAddons(media, video, season, episode), finished, workers = 4) { addon ->
+            withTimeoutOrNull(10_000) { resolveAddonSources(addon, media, video, season, episode) }.orEmpty()
+        }.also { completedOrigins += finished.map(InstalledAddon::streamOrigin) }
     }
 
     suspend fun allSources(
         media: AddonMedia, video: String, season: Int? = null, episode: Int? = null,
         onProgress: ((finished: Int, total: Int, streams: List<StreamResult>) -> Unit)? = null,
         skipOwner: Boolean = false,
+        excludedOrigins: Set<String> = emptySet(),
     ): List<StreamResult> = coroutineScope {
-        val addons = state.value.filter(InstalledAddon::enabled)
-        val ids = addonSourceIds(media.id, video, media.item, season, episode)
         val ownerAddress = if (skipOwner) ownStreamAddon(media)?.address else null
-        val candidates = addons.filter { addon ->
-            addon.address != ownerAddress && ids.any { addon.requestTypes("stream", media.type, it).isNotEmpty() }
+        val candidates = eligibleStreamAddons(media, video, season, episode).filter {
+            it.address != ownerAddress && it.streamOrigin !in excludedOrigins
         }
         val results = arrayOfNulls<List<StreamResult>>(candidates.size)
         val slots = Semaphore(4)
         val updates = Mutex()
-        fun snapshot() = results.filterNotNull().flatten().distinctBy { it.url to it.headers }
+        fun snapshot() = results.filterNotNull().flatten().distinctBy(StreamResult::sourceChoiceKey)
         candidates.mapIndexed { index, addon ->
             async {
                 val found = slots.withPermit {
-                    withTimeoutOrNull(12_000) { resolveAddonSources(addon, media, video, season, episode) }.orEmpty()
+                    withTimeoutOrNull(18_000) { resolveAddonSources(addon, media, video, season, episode) }.orEmpty()
                 }
                 updates.withLock {
                     results[index] = found
@@ -382,12 +504,21 @@ internal class AddonRepository(context: Context) {
         addon: InstalledAddon, media: AddonMedia, video: String, season: Int?, episode: Int?,
         refresh: Boolean = false,
     ): List<StreamResult> {
-        val found = addonSourceIds(media.id, video, media.item, season, episode).firstSuccessful { id ->
-            addon.requestTypes("stream", media.type, id).firstSuccessful { type ->
-                sources(media.copy(owner = addon, type = type), id, refresh).takeIf { it.isNotEmpty() }
+        val ids = addonSourceIds(media.id, video, media.item, season, episode)
+        val key = SourceCacheKey(addon.manifest.optString("version"), addon.address, media.type, ids)
+        val force = refresh || kotlinx.coroutines.currentCoroutineContext()[ProviderScanSession]?.forceRefresh == true
+        return sourceRequests.await(key to force) {
+            if (force) parsedSources.remove(key)
+            val cached = parsedSources.get(key)?.takeIf { it.expires > android.os.SystemClock.elapsedRealtime() }
+            cached?.streams ?: ids.firstSuccessful { id ->
+                addon.requestTypes("stream", media.type, id).firstSuccessful { type ->
+                    sources(media.copy(owner = addon, type = type), id, force).takeIf { it.isNotEmpty() }
+                }
+            }.orEmpty().also { streams ->
+                val ttl = if (streams.isEmpty()) 30_000L else 120_000L
+                parsedSources.put(key, CachedAddonSources(android.os.SystemClock.elapsedRealtime() + ttl, streams))
             }
         }
-        return found.orEmpty()
     }
 
     private suspend fun <T, R : Any> List<T>.firstSuccessful(load: suspend (T) -> R?): R? {
@@ -414,35 +545,53 @@ internal class AddonRepository(context: Context) {
 
     suspend fun sources(media: AddonMedia, videoId: String = media.id, refresh: Boolean = false): List<StreamResult> {
         val json = request(endpoint(media.owner, "stream", media.type, videoId), ttl = 300_000, refresh = refresh)
-        val origin = media.owner.address.encodeUtf8().sha256().hex()
+        val origin = media.owner.streamOrigin
         return orderedAddonStreams(json?.objects("streams").orEmpty(), media.owner.name, media.item)
             .map { it.copy(addonOrigin = origin) }
     }
 
-    suspend fun subtitleTracks(type: String, imdbId: String, season: Int?, episode: Int?): List<Triple<String, String, SubtitleFile>> {
-        val digits = imdbId.replace("tt", "").trim()
-        if (digits.isEmpty()) return emptyList()
-        val isSeries = season != null && season > 0
-        if (isSeries && (episode == null || episode <= 0)) return emptyList()
-        val videoId = if (isSeries) "tt$digits:$season:$episode" else "tt$digits"
-        val installedSubs = state.value.filter { it.enabled && it.hasResource("subtitles") }
-        val hasOpenSubtitles = installedSubs.any {
-            it.address == openSubtitlesAddon.address || it.manifest.optString("id") == openSubtitlesAddon.manifest.optString("id")
+    suspend fun subtitleTracks(target: SubtitleSearchTarget): List<Triple<String, String, SubtitleFile>> {
+        val isSeries = target.stremioType == "series" || target.season != null
+        val type = if (isSeries) "series" else "movie"
+        val imdb = target.imdbId?.takeIf { it.matches(Regex("tt[0-9]+")) }
+        val imdbVideo = when {
+            !isSeries -> imdb
+            imdb != null && target.season != null && target.episode != null -> "$imdb:${target.season}:${target.episode}"
+            else -> null
         }
-        val targets = if (hasOpenSubtitles) installedSubs else installedSubs + openSubtitlesAddon
-        val candidates = targets.filter { it.requestTypes("subtitles", type, videoId).isNotEmpty() }
-        return acrossAddons(candidates) { addon ->
-            addon.requestTypes("subtitles", type, videoId).firstSuccessful { reqType ->
-                val url = endpoint(addon, "subtitles", reqType, videoId)
-                val rows = withTimeoutOrNull(12_000) { request(url, ttl = 300_000)?.objects("subtitles") }.orEmpty()
-                rows.mapNotNull { row ->
-                    val subUrl = row.text("url") ?: return@mapNotNull null
-                    val lang = row.text("lang") ?: return@mapNotNull null
-                    val label = row.text("release") ?: row.text("title") ?: lang
-                    Triple(addon.name, row.text("id") ?: subUrl, SubtitleFile(subUrl, label, lang))
-                }.takeIf { it.isNotEmpty() }
+        val ids = listOfNotNull(target.stremioVideoId, imdbVideo).distinct()
+        if (ids.isEmpty()) return emptyList()
+        val installed = state.value.filter { it.hasResource("subtitles") }
+        fun isOpenSubtitles(addon: InstalledAddon): Boolean =
+            addon.address == openSubtitlesAddon.address || addon.manifest.text("id") == openSubtitlesAddon.manifest.text("id")
+        val targets = installed.filter { it.enabled && (target.includeOtherStremioAddons || isOpenSubtitles(it)) } +
+            listOfNotNull(openSubtitlesAddon.takeUnless { installed.any(::isOpenSubtitles) })
+        return acrossAddons(targets) { addon ->
+            withTimeoutOrNull(9_000L) {
+                for (id in ids) {
+                    for (requestType in addon.requestTypes("subtitles", type, id)) {
+                        for (extra in listOf(target.stremioHints, emptyMap()).distinct()) {
+                            val url = endpoint(addon, "subtitles", requestType, id, extra)
+                            val rows = request(url, ttl = 300_000)?.objects("subtitles").orEmpty()
+                            val tracks = rows.mapNotNull { row ->
+                                val subUrl = publicExtensionPage(row.text("url"))?.toString() ?: return@mapNotNull null
+                                val lang = row.text("lang") ?: return@mapNotNull null
+                                val label = row.text("movieReleaseName") ?: row.text("subtitleFileName")
+                                    ?: row.text("release") ?: row.text("title") ?: lang
+                                Triple(addon.name, row.text("id") ?: subUrl, SubtitleFile(subUrl, label, lang))
+                            }.distinctBy { it.third.url to it.third.language }
+                            if (tracks.isNotEmpty()) {
+                                val release = target.stremioHints["filename"]?.let(::subtitleReleaseTokens).orEmpty()
+                                return@withTimeoutOrNull if (release.isEmpty()) tracks else tracks.sortedByDescending {
+                                    subtitleReleaseTokens(it.third.label).count(release::contains)
+                                }
+                            }
+                        }
+                    }
+                }
+                emptyList()
             }.orEmpty()
-        }.flatten()
+        }.flatten().distinctBy { it.third.url to it.third.language }
     }
 
     private fun media(addon: InstalledAddon, type: String, value: JSONObject): AddonMedia? {

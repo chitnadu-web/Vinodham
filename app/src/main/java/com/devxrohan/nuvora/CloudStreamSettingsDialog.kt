@@ -228,7 +228,7 @@ internal fun CloudStreamExtensionDialog(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(top?.text("title") ?: request.title, Modifier.weight(1f),
                         style = MaterialTheme.typography.titleLarge)
-                    if (canClose) TextButton(onClick = ::close, modifier = Modifier.tvFocusHighlight()) {
+                    if (canClose) DialogActionButton(onClick = ::close) {
                         Text(if (embeddedInPicker) "Back" else "Close")
                     }
                 }
