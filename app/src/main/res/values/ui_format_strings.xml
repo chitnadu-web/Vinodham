@@ -58,4 +58,5 @@
         <item quantity="other">%d episodes</item>
     </plurals>
     <string name="ui_loading">"Loading..."</string>
+    <string name="ui_player_content_advisory">Content advisory</string>
 </resources>

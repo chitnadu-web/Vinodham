@@ -185,4 +185,22 @@
     <string name="app_text_voice_search">"Voice search"</string>
     <string name="app_text_volume">"Volume"</string>
     <string name="app_text_watchlist_category">"Watchlist category"</string>
+    <string name="stremio_main_catalog">Main catalog</string>
+    <string name="stremio_all_catalogs">All catalogs</string>
+    <string name="stremio_catalog_browse_only">This catalog supports browsing only.</string>
+    <string name="tracker_account_connected">Connected</string>
+    <string name="tracker_account_verified">Connection verified</string>
+    <string name="tracker_check_connection">Check connection</string>
+    <string name="app_text_close_all_verifications">Close all</string>
+    <string name="app_text_move_provider_up">Move provider up</string>
+    <string name="app_text_move_provider_down">Move provider down</string>
+    <string name="app_text_open_verification_queue">Open %1$s to verify. Other pending checks will open one at a time.</string>
+    <string name="app_text_subtitle_settings">Subtitle settings</string>
+    <string name="app_text_repositories">Repositories</string>
+    <string name="app_text_reorder_provider">Reorder %1$s</string>
+    <string name="setup_welcome_to_nuvora">Welcome to Nuvora</string>
+    <string name="setup_star_github">Give us a star on GitHub</string>
+    <string name="setup_allow_notifications">Allow notifications</string>
+    <string name="setup_allow_app_updates">Allow in-app updates</string>
+    <string name="setup_could_not_open_link">Couldn’t open this page</string>
 </resources>

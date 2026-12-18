@@ -20,8 +20,15 @@
     <string name="update_no_compatible_apk">This release has no APK for this device.</string>
     <string name="update_install">Install update</string>
     <string name="update_install_ready">The update is ready. Open the Android installer to continue.</string>
+    <string name="update_install_pending">Waiting for Android to install the update…</string>
     <string name="update_allow_install">Allow app installs</string>
     <string name="update_allow_install_hint">Allow installs from Nuvora in Android settings, then return to confirm the update.</string>
     <string name="update_download_failed">Could not download or verify the update.</string>
+    <string name="update_apk_unreadable">Android could not read the downloaded APK.</string>
+    <string name="update_package_mismatch">The downloaded APK belongs to a different app.</string>
+    <string name="update_version_mismatch">The downloaded APK does not match the offered update version.</string>
+    <string name="update_signature_mismatch">The update and the installed app were signed with different keys.</string>
     <string name="update_installer_unavailable">Android could not open the installer.</string>
+    <string name="update_download_in_browser">Download in browser</string>
+    <string name="update_browser_unavailable">No browser could open the APK download.</string>
 </resources>

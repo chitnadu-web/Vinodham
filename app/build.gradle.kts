@@ -13,12 +13,6 @@ fun buildSetting(name: String) = providers.gradleProperty(name)
     .orElse(providers.environmentVariable(name))
     .orElse(localProperties.map { it.getProperty(name, "") })
 
-fun tmdbKeySetting(name: String) = buildSetting(name)
-    .map { key -> key.trim().takeIf { it.matches(Regex("[A-Za-z0-9]+")) }.orEmpty() }
-val tmdbSuggestionKeys = buildSetting("TMDB_SUGGESTION_API_KEYS").map { value ->
-    val keyPattern = Regex("[A-Za-z0-9]+")
-    value.split(',').map(String::trim).filter(keyPattern::matches).distinct().joinToString(",")
-}
 val tmdbFallbackUrl = buildSetting("TMDB_FALLBACK_URL").map { value ->
     val address = value.trim().trimEnd('/')
     val uri = runCatching { URI(address) }.getOrNull()
@@ -35,6 +29,10 @@ fun diagnosticFlag(name: String) = providers.gradleProperty(name)
 val debugColors = diagnosticFlag("NUVORA_PLAYER_DEBUG_COLORS")
 val debugUpdateVersion = providers.gradleProperty("NUVORA_DEBUG_UPDATE_VERSION")
     .map { value -> value.trim().also { require(it.matches(Regex("[0-9]+\\.[0-9]+\\.[0-9]+"))) } }
+val signedUpdateTest = diagnosticFlag("NUVORA_SIGNED_UPDATE_TEST").get()
+if (signedUpdateTest) {
+    require(debugUpdateVersion.orNull == "1.0.0") { "Set NUVORA_DEBUG_UPDATE_VERSION=1.0.0 for a signed update test." }
+}
 val vlcVerbose = diagnosticFlag("NUVORA_VLC_VERBOSE")
 val liveDelay = providers.gradleProperty("NUVORA_LIVE_DELAY_MS")
     .map { it.toLongOrNull()?.takeIf { delay -> delay in 1L..120_000L } ?: 0L }
@@ -65,15 +63,13 @@ android {
         versionName = "1.0.2"
         buildConfigField("boolean", "PLAYER_DEBUG_COLORS", debugColors.get().toString())
         buildConfigField("boolean", "UPDATE_PREVIEW", "false")
+        buildConfigField("boolean", "UPDATE_INSTALL_ENABLED", "true")
         buildConfigField("boolean", "VLC_VERBOSE", vlcVerbose.get().toString())
         buildConfigField("long", "PLAYER_LIVE_DELAY_MS", "${liveDelay.get()}L")
         buildConfigField("String", "RELEASE_REPOSITORY", "\"${releaseRepository.get()}\"")
         publicDefaults.forEach { (name, value) ->
             buildConfigField("String", name, "\"" + value.get() + "\"")
         }
-        buildConfigField("String", "TMDB_API_KEY", "\"${tmdbKeySetting("TMDB_API_KEY").get()}\"")
-        buildConfigField("String", "TMDB_BACKUP_API_KEY", "\"${tmdbKeySetting("TMDB_BACKUP_API_KEY").get()}\"")
-        buildConfigField("String", "TMDB_SUGGESTION_API_KEYS", "\"${tmdbSuggestionKeys.get()}\"")
         buildConfigField("String", "TMDB_FALLBACK_URL", "\"${tmdbFallbackUrl.get()}\"")
     }
     splits {
@@ -89,11 +85,13 @@ android {
     }
     buildTypes {
         debug {
-            applicationIdSuffix = ".kotlin"
+            if (!signedUpdateTest) applicationIdSuffix = ".kotlin"
             buildConfigField("boolean", "UPDATE_PREVIEW", debugUpdateVersion.isPresent.toString())
+            buildConfigField("boolean", "UPDATE_INSTALL_ENABLED", signedUpdateTest.toString())
             isMinifyEnabled = diagnosticFlag("NUVORA_MINIFIED_DEBUG").get()
             isShrinkResources = isMinifyEnabled
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro", "proguard-debug.pro")
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (!diagnosticFlag("NUVORA_OPTIMIZED_DEBUG").get()) proguardFiles("proguard-debug.pro")
         }
         release {
             isMinifyEnabled = true
@@ -115,6 +113,7 @@ androidComponents {
         if (debugUpdateVersion.isPresent) {
             variant.outputs.forEach { it.versionName.set(debugUpdateVersion) }
         }
+        if (signedUpdateTest) variant.outputs.forEach { it.versionCode.set(1) }
     }
 }
 dependencies {
@@ -134,6 +133,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:5.3.2")
     implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:5.3.2")
     implementation("org.jsoup:jsoup:1.22.2")
+    implementation("com.caverock:androidsvg-aar:1.4")
     implementation("androidx.media3:media3-exoplayer:1.9.3")
     implementation("androidx.media3:media3-datasource-okhttp:1.9.3")
     implementation("androidx.media3:media3-exoplayer-hls:1.9.3")

@@ -4,6 +4,12 @@ plugins { id("com.android.settings") version "9.1.1" }
 android {
     execution {
         profiles {
+            create("ciOptimized") {
+                r8 {
+                    runInSeparateProcess = true
+                    jvmOptions += listOf("-Xmx5g", "-XX:ActiveProcessorCount=1", "-XX:+ExitOnOutOfMemoryError")
+                }
+            }
             create("lowMemory") {
                 r8 {
                     runInSeparateProcess = true
@@ -16,6 +22,7 @@ android {
                 }
             }
         }
+        defaultProfile = "lowMemory"
     }
 }
 
@@ -31,7 +38,6 @@ dependencyResolutionManagement {
 }
 rootProject.name = "Nuvora-Kotlin"
 include(":app")
-
 include(":provider-engine")
 project(":provider-engine").projectDir = file("providers/cloudstream")
 
