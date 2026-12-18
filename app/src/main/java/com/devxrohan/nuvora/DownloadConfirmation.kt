@@ -62,6 +62,7 @@ internal fun DetailDownloadButton(
         loading -> "Loading…"
         entry == null -> "Download"
         entry.uri != null -> "Downloaded"
+        entry.status == DownloadManager.STATUS_FAILED -> "Download failed"
         entry.manuallyPaused -> "Paused"
         entry.total > 0 -> "${(entry.bytes * 100 / entry.total).coerceIn(0, 100)}%"
         entry.status == DownloadManager.STATUS_RUNNING -> "Downloading"
@@ -72,16 +73,28 @@ internal fun DetailDownloadButton(
         entry.uri != null -> { { onManage(entry) } }
         else -> { { onProgress(entry) } }
     }
-    val icon = if (entry?.uri != null) R.drawable.ic_action_check else R.drawable.ic_action_download
     if (iconOnly) IconButton(onClick = action, modifier = modifier.tvFocusHighlight(), enabled = !loading) {
-        Icon(androidx.compose.ui.res.painterResource(icon), label)
-    } else OutlinedButton(onClick = action, modifier = modifier.tvFocusHighlight(), enabled = !loading) {
-        Icon(androidx.compose.ui.res.painterResource(icon), null, Modifier.size(20.dp))
-        Spacer(Modifier.width(8.dp))
+        Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
+            if (entry?.active == true && entry.total > 0) {
+                CircularProgressIndicator(progress = { (entry.bytes.toDouble() / entry.total).toFloat().coerceIn(0f, 1f) },
+                    modifier = Modifier.matchParentSize(), strokeWidth = 2.dp)
+            } else if (entry?.status == DownloadManager.STATUS_RUNNING) {
+                CircularProgressIndicator(Modifier.matchParentSize(), strokeWidth = 2.dp)
+            }
+            Icon(painterResource(R.drawable.ic_action_download), label, Modifier.size(18.dp))
+        }
+    } else OutlinedButton(onClick = action, modifier = modifier.heightIn(min = 52.dp)
+        .tvFocusHighlight(androidx.compose.foundation.shape.CircleShape), enabled = !loading,
+        shape = androidx.compose.foundation.shape.CircleShape) {
+        if (entry?.uri == null) {
+            Icon(painterResource(R.drawable.ic_action_download), null, Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+        }
         Text(label)
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DownloadEntryDialogs(
     repository: DownloadRepository,
@@ -98,7 +111,9 @@ internal fun DownloadEntryDialogs(
 
     if (progressEntry != null) {
         val sizeText = formatDownloadSizePair(progressEntry.bytes, progressEntry.total)
+        val failed = progressEntry.status == DownloadManager.STATUS_FAILED
         val statusLabel = when {
+            failed -> "Download failed"
             progressEntry.manuallyPaused -> "Download paused"
             progressEntry.status == DownloadManager.STATUS_RUNNING -> "Downloading"
             else -> "Queued"
@@ -109,19 +124,21 @@ internal fun DownloadEntryDialogs(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(progressEntry.item.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (progressEntry.total > 0) {
-                        val fraction = (progressEntry.bytes.toFloat() / progressEntry.total).coerceIn(0f, 1f)
-                        LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
-                    } else {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (!failed) {
+                        if (progressEntry.total > 0) {
+                            val fraction = (progressEntry.bytes.toFloat() / progressEntry.total).coerceIn(0f, 1f)
+                            LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                        } else if (progressEntry.status == DownloadManager.STATUS_RUNNING) {
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                        }
                     }
                     Text(sizeText, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    (error ?: progressEntry.error)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             },
-            dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), enabled = !busy, onClick = {
+            confirmButton = {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    DialogActionButton(enabled = !busy, onClick = {
                         busy = true
                         error = null
                         scope.launch {
@@ -136,14 +153,15 @@ internal fun DownloadEntryDialogs(
                                 busy = false
                             }
                         }
-                    }) { Text(appStringResource(R.string.app_text_cancel_download)) }
-                    if (progressEntry.managed) {
-                        TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), enabled = !busy, onClick = {
+                    }) { Text(appStringResource(if (failed) R.string.ui_delete else R.string.app_text_cancel_download)) }
+                    if (if (failed) progressEntry.canRetry else progressEntry.managed) {
+                        DialogActionButton(enabled = !busy, onClick = {
                             busy = true
                             error = null
                             scope.launch {
                                 try {
-                                    repository.setPaused(setOf(progressEntry.id), !progressEntry.manuallyPaused)
+                                    if (failed) repository.retry(progressEntry)
+                                    else repository.setPaused(setOf(progressEntry.id), !progressEntry.manuallyPaused)
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
                                 } catch (e: Exception) {
@@ -152,12 +170,15 @@ internal fun DownloadEntryDialogs(
                                     busy = false
                                 }
                             }
-                        }) { Text(if (progressEntry.manuallyPaused) "Resume" else "Pause") }
+                        }) {
+                            Text(appStringResource(when {
+                                failed -> R.string.setup_retry
+                                progressEntry.manuallyPaused -> R.string.ui_action_resume
+                                else -> R.string.ui_action_pause
+                            }))
+                        }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), enabled = !busy, onClick = closeProgress) { Text(appStringResource(R.string.nuvora_close)) }
             },
         )
     }
@@ -169,7 +190,7 @@ internal fun DownloadEntryDialogs(
                 title = { Text(appStringResource(R.string.app_text_delete_download)) },
                 text = { Text("Remove the downloaded file for ${manageEntry.item.title}?") },
                 confirmButton = {
-                    TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), enabled = !busy, onClick = {
+                    DialogActionButton(enabled = !busy, onClick = {
                         busy = true
                         error = null
                         scope.launch {
@@ -188,7 +209,9 @@ internal fun DownloadEntryDialogs(
                     }) { Text(appStringResource(R.string.ui_delete)) }
                 },
                 dismissButton = {
-                    TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), enabled = !busy, onClick = { confirmDelete = false }) { Text(appStringResource(R.string.app_text_keep)) }
+                    DialogActionButton(enabled = !busy, onClick = { confirmDelete = false }) {
+                        Text(appStringResource(R.string.app_text_keep))
+                    }
                 },
             )
         } else {
@@ -196,29 +219,44 @@ internal fun DownloadEntryDialogs(
                 onDismissRequest = closeManage,
                 title = { Text(manageEntry.item.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(appStringResource(R.string.app_text_this_video_is_already_downloaded))
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(formatFileSize(manageEntry.bytes), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val offline = manageEntry.offlineStream()
+                        FilledTonalButton(
+                            modifier = Modifier.fillMaxWidth().tvFocusHighlight(verticalInset = 4.dp),
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+                            enabled = offline != null,
+                            onClick = {
+                                if (offline != null) {
+                                    closeManage()
+                                    play(manageEntry.item, offline)
+                                }
+                            },
+                        ) { DownloadActionLabel(R.drawable.ic_action_play, appStringResource(R.string.app_text_play_now)) }
                         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     }
                 },
                 dismissButton = {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = closeManage) { Text(appStringResource(R.string.nuvora_cancel)) }
-                        TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = { confirmDelete = true }) { Text(appStringResource(R.string.ui_delete)) }
+                    DialogActionButton(onClick = { confirmDelete = true }) {
+                        Text(appStringResource(R.string.ui_delete))
                     }
                 },
                 confirmButton = {
-                    val offline = manageEntry.offlineStream()
-                    FilledTonalButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), enabled = offline != null, onClick = {
-                        if (offline != null) {
-                            closeManage()
-                            play(manageEntry.item, offline)
-                        }
-                    }) { Text(appStringResource(R.string.app_text_play_now)) }
+                    DialogActionButton(onClick = closeManage) {
+                        Text(appStringResource(R.string.nuvora_close))
+                    }
                 },
             )
         }
     }
+}
+
+@Composable
+private fun DownloadActionLabel(icon: Int, label: String) {
+    Icon(painterResource(icon), null, Modifier.size(18.dp))
+    Spacer(Modifier.width(8.dp))
+    Text(label)
 }
 
 internal class DownloadSourceRequest(
@@ -270,7 +308,7 @@ internal fun DownloadSourcePickerDialog(
                     }
                     selected == null || selected.second.isEmpty() -> {
                         Text(appStringResource(if (error) R.string.download_source_lookup_failed else R.string.app_text_no_downloadable_sources_available))
-                        TextButton(onClick = { retry++ }, modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp)) {
+                        DialogActionButton(onClick = { retry++ }) {
                             Text(appStringResource(R.string.setup_retry))
                         }
                     }
@@ -308,7 +346,7 @@ internal fun DownloadSourcePickerDialog(
                 if (loading && selected != null) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
         },
-        confirmButton = { TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = close) { Text(appStringResource(R.string.nuvora_cancel)) } },
+        confirmButton = { DialogActionButton(onClick = close) { Text(appStringResource(R.string.nuvora_cancel)) } },
     )
 }
 
@@ -365,7 +403,7 @@ internal fun DownloadConfirmation(
                 when {
                     message != null -> {
                         Text(message, color = MaterialTheme.colorScheme.error)
-                        if (verified == null) TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = { retry++ }) { Text(appStringResource(R.string.setup_retry)) }
+                        if (verified == null) DialogActionButton(onClick = { retry++ }) { Text(appStringResource(R.string.setup_retry)) }
                     }
                     verified == null -> {
                         Text(appStringResource(R.string.app_text_checking_the_source))
@@ -379,9 +417,9 @@ internal fun DownloadConfirmation(
                 if (saving) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
         },
-        dismissButton = { TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = close, enabled = !saving) { Text(appStringResource(R.string.nuvora_cancel)) } },
+        dismissButton = { DialogActionButton(onClick = close, enabled = !saving) { Text(appStringResource(R.string.nuvora_cancel)) } },
         confirmButton = {
-            TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), enabled = file != null && !saving, onClick = {
+            DialogActionButton(enabled = file != null && !saving, onClick = {
                 saving = true
                 failure = null
                 if (repository.shouldRequestNotifications()) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)

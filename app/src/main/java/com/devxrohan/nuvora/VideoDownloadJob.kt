@@ -17,6 +17,10 @@ class VideoDownloadJob : JobService() {
     private val queue by lazy { DownloadQueue.get(this) }
 
     override fun onStartJob(params: JobParameters): Boolean {
+        if (Build.VERSION.SDK_INT >= 34 && params.isUserInitiatedJob) {
+            val notification = queue.queuedNotification(params.jobId) ?: return false
+            setNotification(params, params.jobId, notification, JOB_END_NOTIFICATION_POLICY_DETACH)
+        }
         jobs[params] = scope.launch {
             val retry = try {
                 queue.withSlot {

@@ -4,13 +4,22 @@ import android.app.DownloadManager
 import android.app.job.JobInfo
 import android.app.job.JobScheduler
 import android.content.ComponentName
+import android.content.ContentValues
 import android.content.Context
 import android.net.Network
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.annotation.RequiresApi
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
@@ -61,6 +70,7 @@ internal class DownloadQueue private constructor(context: Context) {
     private val updates = MutableStateFlow(0)
     val changes = updates.asStateFlow()
     private val transport = DownloadTransfer()
+    private val galleryMigrationStarted = AtomicBoolean()
     private val notifications = DownloadNotifications(app)
     private val client = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS).build()
@@ -70,7 +80,7 @@ internal class DownloadQueue private constructor(context: Context) {
         require(number <= LAST_JOB) { "The download queue has exhausted its IDs" }
         val summary = item.copy(episodes = emptyList(), streams = emptyList(), recommendations = emptyList())
         val metered = app.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered != false
-        val chunks = if (metered) 1 else settingsPrefs.getInt("download_chunks", 1).coerceIn(1, 8)
+        val chunks = if (metered) 1 else settingsPrefs.getInt("download_chunks", DEFAULT_DOWNLOAD_CONNECTIONS).coerceIn(1, 8)
         val directoryUri = settingsPrefs.getString("download_directory", null)?.takeIf(String::isNotBlank)
         val task = Task(
             job = number,
@@ -85,7 +95,8 @@ internal class DownloadQueue private constructor(context: Context) {
         val editor = prefs.edit().putInt("next_job", number + 1).putString(number.toString(), task.json())
         if (!editor.commit()) throw IOException("Couldn't save the download")
         try {
-            schedule(task)
+            schedule(task, userInitiated = true)
+            notifications.queued(task)
         } catch (error: Exception) {
             prefs.edit().remove(number.toString()).commit()
             throw error
@@ -156,17 +167,50 @@ internal class DownloadQueue private constructor(context: Context) {
                 error = null,
             )
             write(next)
-            try { schedule(next) }
-            catch (error: Exception) {
+            try {
+                schedule(next, userInitiated = true)
+                notifications.queued(next)
+            } catch (error: Exception) {
                 write(task)
                 throw error
             }
         }
     }
 
-    fun recover() = synchronized(alterations) {
-        tasks().filter(Task::queued).forEach { task ->
-            if (scheduler.getPendingJob(task.job) == null) schedule(task)
+    fun recover() {
+        synchronized(alterations) {
+            tasks().filter(Task::queued).forEach { task ->
+                if (scheduler.getPendingJob(task.job) == null) schedule(task)
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            galleryMigrationStarted.compareAndSet(false, true)
+        ) {
+            CoroutineScope(Dispatchers.IO).launch { migratePrivateDownloads() }
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun migratePrivateDownloads() {
+        val completed = synchronized(alterations) {
+            tasks().filter { it.status == DownloadManager.STATUS_SUCCESSFUL && it.outputUri == null && it.directoryUri == null }
+        }
+        for (task in completed) {
+            synchronized(fileLock(task.job)) {
+                val local = File(folder(), filename(task))
+                fun unchanged() = readTask(task.job)?.takeIf {
+                    it.status == DownloadManager.STATUS_SUCCESSFUL && it.revision == task.revision && it.outputUri == null
+                }
+                if (!local.isFile || local.length() <= 0 || unchanged() == null) return@synchronized
+                try {
+                    val uri = exportToGallery(task, local) { unchanged() != null }
+                    saveExport(uri, local, ::unchanged)
+                } catch (_: CancellationException) {
+                    // The download was removed while its copy was being written.
+                } catch (_: Exception) {
+                    // The original download remains available for a later attempt.
+                }
+            }
         }
     }
 
@@ -194,7 +238,12 @@ internal class DownloadQueue private constructor(context: Context) {
                     if (file.exists() && !file.delete()) throw IOException("Couldn't delete the download file")
                 }
                 task.outputUri?.let { raw ->
-                    runCatching { DocumentsContract.deleteDocument(app.contentResolver, Uri.parse(raw)) }
+                    val uri = Uri.parse(raw)
+                    try {
+                        deleteExport(uri)
+                    } catch (error: Exception) {
+                        if (safFileSize(raw) > 0) throw error
+                    }
                 }
                 synchronized(alterations) {
                     if (!prefs.edit().remove(task.job.toString()).commit()) throw IOException("Couldn't remove the download record")
@@ -231,16 +280,20 @@ internal class DownloadQueue private constructor(context: Context) {
             synchronized(alterations) {
                 if (current(task) != null) notifications.progress(task, transferredBytes(directory, task), task.total)
             }
+            val transferContext = coroutineContext
             transport.fetch(
-                http, task, File(directory, partName(task)), File(directory, filename(task)), fileLock(job),
-                current = { current(task) },
+                http, DownloadTransferInput(task.job, downloadAddress(task.stream), validDownloadHeaders(task.stream), task.chunks),
+                File(directory, partName(task)), File(directory, filename(task)), fileLock(job),
+                current = { current(task)?.let { DownloadCheckpoint(it.total, it.validator) } },
                 checkpoint = { total, validator -> rememberTransfer(task, total, validator) },
                 progress = { bytes, total ->
                     synchronized(alterations) {
                         if (current(task) != null) notifications.progress(task, bytes, total)
                     }
                 },
-                finish = { partial, destination -> complete(task, partial, destination) },
+                finish = { partial, destination ->
+                    complete(task, partial, destination) { transferContext.ensureActive() }
+                },
             )
             false
         } catch (cancelled: CancellationException) {
@@ -257,7 +310,9 @@ internal class DownloadQueue private constructor(context: Context) {
         } finally {
             synchronized(alterations) {
                 running.remove(job)
-                if (readTask(job)?.status != DownloadManager.STATUS_SUCCESSFUL) notifications.dismiss(job)
+                val remaining = readTask(job)
+                if (remaining?.queued == true) notifications.queued(remaining)
+                else if (remaining?.status != DownloadManager.STATUS_SUCCESSFUL) notifications.dismiss(job)
                 updates.value++
             }
         }
@@ -272,40 +327,93 @@ internal class DownloadQueue private constructor(context: Context) {
         write(active.copy(total = total, validator = validator, error = null))
     }
 
-    private fun complete(task: Task, partial: File, destination: File) {
-        val customDir = synchronized(alterations) {
-            val active = current(task) ?: throw CancellationException()
-            if (active.directoryUri == null) {
-                if (!destination.isFile && !partial.renameTo(destination)) throw IOException("Couldn't save the completed video")
-                val saved = active.copy(status = DownloadManager.STATUS_SUCCESSFUL, total = destination.length(), error = null)
-                write(saved)
-                notifications.complete(saved)
+    private fun complete(task: Task, partial: File, destination: File, checkActive: () -> Unit) {
+        checkActive()
+        fun activeTask(): Task? {
+            checkActive()
+            return current(task)
+        }
+        val active = current(task) ?: throw CancellationException()
+        val customDir = active.directoryUri
+        if (customDir != null) {
+            val uri = exportToSafDirectory(active, partial, customDir) { activeTask() != null }
+            notifications.complete(saveExport(uri, partial, ::activeTask))
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val local = if (destination.isFile) destination else partial
+            val uri = try {
+                exportToGallery(active, local) { activeTask() != null }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            if (uri != null) {
+                notifications.complete(saveExport(uri, local, ::activeTask))
                 return
             }
-            active.directoryUri
         }
-
-        val exportedUri = exportToSafDirectory(task, partial, customDir)
-        val totalSize = partial.length()
         synchronized(alterations) {
-            val active = current(task)
-            if (active == null) {
-                runCatching { DocumentsContract.deleteDocument(app.contentResolver, exportedUri) }
-                throw CancellationException()
-            }
-            val saved = active.copy(
-                status = DownloadManager.STATUS_SUCCESSFUL,
-                total = totalSize,
-                outputUri = exportedUri.toString(),
-                error = null,
-            )
+            val latest = activeTask() ?: throw CancellationException()
+            if (!destination.isFile && !partial.renameTo(destination)) throw IOException("Couldn't save the completed video")
+            val saved = latest.copy(status = DownloadManager.STATUS_SUCCESSFUL, total = destination.length(), error = null)
             write(saved)
-            partial.delete()
             notifications.complete(saved)
         }
     }
 
-    private fun exportToSafDirectory(task: Task, partial: File, treeUriRaw: String): Uri {
+    private fun deleteExport(uri: Uri) {
+        if (uri.authority == MediaStore.AUTHORITY) app.contentResolver.delete(uri, null, null)
+        else DocumentsContract.deleteDocument(app.contentResolver, uri)
+    }
+
+    private fun saveExport(uri: Uri, local: File, currentTask: () -> Task?): Task {
+        try {
+            val saved = synchronized(alterations) {
+                val active = currentTask() ?: throw CancellationException()
+                val completed = active.copy(
+                    status = DownloadManager.STATUS_SUCCESSFUL,
+                    total = local.length(),
+                    outputUri = uri.toString(),
+                    error = null,
+                )
+                write(completed)
+                completed
+            }
+            local.delete()
+            return saved
+        } catch (error: Exception) {
+            runCatching { deleteExport(uri) }
+            throw error
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun exportToGallery(task: Task, local: File, isCurrent: () -> Boolean): Uri {
+        val resolver = app.contentResolver
+        val fileBase = sanitizeSegment(task.item.title).ifBlank { "video-${task.job}" }
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "$fileBase.${task.extension}")
+            put(MediaStore.MediaColumns.MIME_TYPE, videoMime(task.extension))
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/Nuvora")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
+            ?: throw IOException("Couldn't create a video in the gallery")
+        try {
+            copyExport(local, uri, isCurrent)
+            if (!isCurrent()) throw CancellationException()
+            val published = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+            if (resolver.update(uri, published, null, null) != 1) throw IOException("Couldn't publish video to the gallery")
+            return uri
+        } catch (error: Exception) {
+            runCatching { deleteExport(uri) }
+            throw error
+        }
+    }
+
+    private fun exportToSafDirectory(task: Task, partial: File, treeUriRaw: String, isCurrent: () -> Boolean): Uri {
         val resolver = app.contentResolver
         val treeUri = Uri.parse(treeUriRaw)
         val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
@@ -323,36 +431,41 @@ internal class DownloadQueue private constructor(context: Context) {
             folderUri = ensureSafSubdir(treeUri, folderUri, segment)
         }
         val fileBase = sanitizeSegment(task.item.title).ifBlank { "video-${task.job}" }
-        val mime = when (task.extension) {
-            "mp4", "m4v" -> "video/mp4"
-            "mkv" -> "video/x-matroska"
-            "webm" -> "video/webm"
-            "mov" -> "video/quicktime"
-            "avi" -> "video/x-msvideo"
-            "ts" -> "video/mp2t"
-            "mpg", "mpeg" -> "video/mpeg"
-            else -> "video/*"
-        }
+        val mime = videoMime(task.extension)
         val docUri = DocumentsContract.createDocument(resolver, folderUri, mime, "$fileBase.${task.extension}")
             ?: throw IOException("Couldn't create file in the selected download folder")
         try {
-            resolver.openOutputStream(docUri, "w")?.use { out ->
-                FileInputStream(partial).use { input ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        if (current(task) == null) throw CancellationException()
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        out.write(buffer, 0, read)
-                    }
-                }
-                out.flush()
-            } ?: throw IOException("Couldn't write to the selected download folder")
+            copyExport(partial, docUri, isCurrent)
             return docUri
         } catch (error: Exception) {
             runCatching { DocumentsContract.deleteDocument(resolver, docUri) }
             throw error
         }
+    }
+
+    private fun videoMime(extension: String) = when (extension) {
+        "mp4", "m4v" -> "video/mp4"
+        "mkv" -> "video/x-matroska"
+        "webm" -> "video/webm"
+        "mov" -> "video/quicktime"
+        "avi" -> "video/x-msvideo"
+        "ts" -> "video/mp2t"
+        "mpg", "mpeg" -> "video/mpeg"
+        else -> "video/*"
+    }
+
+    private fun copyExport(local: File, uri: Uri, isCurrent: () -> Boolean) {
+        app.contentResolver.openOutputStream(uri, "w")?.use { out ->
+            FileInputStream(local).use { input ->
+                val buffer = ByteArray(256 * 1024)
+                while (true) {
+                    if (!isCurrent()) throw CancellationException()
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    out.write(buffer, 0, read)
+                }
+            }
+        } ?: throw IOException("Couldn't write the downloaded video")
     }
 
     private fun ensureSafSubdir(treeUri: Uri, parentUri: Uri, name: String): Uri {
@@ -412,13 +525,28 @@ internal class DownloadQueue private constructor(context: Context) {
         if (task.outputUri != null) safFileSize(task.outputUri) > 0
         else File(folder(), filename(task)).isFile
 
-    private fun schedule(task: Task) {
-        val info = JobInfo.Builder(task.job, ComponentName(app, VideoDownloadJob::class.java))
-            .setRequiredNetworkType(if (settingsPrefs.getBoolean("downloads_unmetered_only", false))
-                JobInfo.NETWORK_TYPE_UNMETERED else JobInfo.NETWORK_TYPE_ANY)
-            .setPersisted(true)
-            .setBackoffCriteria(10_000, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
-            .build()
+    fun queuedNotification(job: Int): android.app.Notification? = synchronized(alterations) {
+        readTask(job)?.takeIf(Task::queued)?.let(notifications::queuedNotification)
+    }
+
+    private fun schedule(task: Task, userInitiated: Boolean = false) {
+        val network = if (settingsPrefs.getBoolean("downloads_unmetered_only", false))
+            JobInfo.NETWORK_TYPE_UNMETERED else JobInfo.NETWORK_TYPE_ANY
+        fun builder() = JobInfo.Builder(task.job, ComponentName(app, VideoDownloadJob::class.java))
+            .setRequiredNetworkType(network)
+        if (userInitiated && android.os.Build.VERSION.SDK_INT >= 34) {
+            val scheduled = try {
+                scheduler.schedule(builder().setUserInitiated(true).apply {
+                    if (task.total > 0) setEstimatedNetworkBytes(task.total, 0)
+                }.build()) == JobScheduler.RESULT_SUCCESS
+            } catch (_: IllegalStateException) {
+                false
+            } catch (_: SecurityException) {
+                false
+            }
+            if (scheduled) return
+        }
+        val info = builder().setPersisted(true).setBackoffCriteria(10_000, JobInfo.BACKOFF_POLICY_EXPONENTIAL).build()
         if (scheduler.schedule(info) != JobScheduler.RESULT_SUCCESS) throw IOException("Android couldn't schedule the download")
     }
 

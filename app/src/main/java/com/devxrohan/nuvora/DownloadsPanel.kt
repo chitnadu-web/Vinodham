@@ -3,6 +3,7 @@ package com.devxrohan.nuvora
 
 import android.app.DownloadManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -13,6 +14,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -22,7 +25,7 @@ import kotlinx.coroutines.launch
 private enum class DownloadTab(val title: String) { All("All"), Queue("Queue"), Saved("Saved") }
 
 @Composable
-internal fun DownloadsPanel(repository: DownloadRepository, play: (MediaItem, StreamResult) -> Unit) {
+internal fun DownloadsPanel(repository: DownloadRepository, artwork: TmdbService, play: (MediaItem, StreamResult) -> Unit) {
     val scope = rememberCoroutineScope()
     var entries by remember { mutableStateOf<List<DownloadEntry>?>(null) }
     var storage by remember { mutableStateOf<DownloadStorage?>(null) }
@@ -33,6 +36,7 @@ internal fun DownloadsPanel(repository: DownloadRepository, play: (MediaItem, St
     var selecting by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(emptySet<Long>()) }
     var retrying by remember { mutableStateOf<Long?>(null) }
+    var managing by rememberSaveable { mutableStateOf<Long?>(null) }
     var changingQueue by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
     val revision by repository.changes.collectAsState()
@@ -153,21 +157,23 @@ internal fun DownloadsPanel(repository: DownloadRepository, play: (MediaItem, St
         }
         items(groups.entries.toList(), key = { it.key }) { (group, matches) ->
             val isOpen = matches.size == 1 || group in expanded || selecting
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (matches.size > 1) {
                     val title = matches.first().item.title.substringBeforeLast(" · ")
                     TextButton(onClick = { expanded = if (group in expanded) expanded - group else expanded + group },
-                        modifier = Modifier.fillMaxWidth()) {
-                        Text("$title · " + appPluralStringResource(R.plurals.ui_episode_count, matches.size, matches.size), Modifier.fillMaxWidth(),
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        modifier = Modifier.fillMaxWidth().tvFocusHighlight()) {
+                        Icon(painterResource(R.drawable.ic_player_episodes), null, Modifier.size(20.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text("$title · " + appPluralStringResource(R.plurals.ui_episode_count, matches.size, matches.size),
+                            Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Icon(painterResource(R.drawable.ic_action_next), null, Modifier.size(18.dp))
                     }
                 }
                 if (isOpen) matches.sortedWith(compareBy({ it.item.playbackSeason }, { it.item.playbackEpisode })).forEach { entry ->
-                    val offline = entry.offlineStream()
-                    DownloadQueueItem(entry, selecting, entry.id in selected, retrying == entry.id, changingQueue,
+                    DownloadQueueItem(entry, artwork, selecting, entry.id in selected, retrying == entry.id, changingQueue,
                         select = {
                             selected = if (entry.id in selected) selected - entry.id else selected + entry.id
-                        }, play = offline?.let { stream -> { play(entry.item, stream) } },
+                        }, manage = { managing = entry.id },
                         retry = {
                             if (retrying == null) {
                                 retrying = entry.id
@@ -187,11 +193,14 @@ internal fun DownloadsPanel(repository: DownloadRepository, play: (MediaItem, St
         }
     }
 
+    DownloadEntryDialogs(repository, progressEntry = null, manageEntry = all.firstOrNull { it.id == managing },
+        closeProgress = {}, closeManage = { managing = null }, play = play)
+
     deleting?.let { ids ->
         AlertDialog(onDismissRequest = { deleting = null },
             title = { Text(if (ids.size == 1) appStringResource(R.string.ui_download_remove_prompt) else appStringResource(R.string.ui_download_remove_many_prompt, ids.size)) },
             confirmButton = {
-                TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = {
+                DialogActionButton(onClick = {
                     deleting = null
                     issue = null
                     scope.launch {
@@ -205,19 +214,20 @@ internal fun DownloadsPanel(repository: DownloadRepository, play: (MediaItem, St
                         }
                     }
                 }) { Text(appStringResource(R.string.ui_action_remove_from_bookmarks)) }
-            }, dismissButton = { TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = { deleting = null }) { Text(appStringResource(R.string.app_text_keep)) } })
+            }, dismissButton = { DialogActionButton(onClick = { deleting = null }) { Text(appStringResource(R.string.app_text_keep)) } })
     }
 }
 
 @Composable
 private fun DownloadQueueItem(
     entry: DownloadEntry,
+    artwork: TmdbService,
     selecting: Boolean,
     selected: Boolean,
     retrying: Boolean,
     changingQueue: Boolean,
     select: () -> Unit,
-    play: (() -> Unit)?,
+    manage: () -> Unit,
     retry: () -> Unit,
     pause: () -> Unit,
     remove: () -> Unit,
@@ -239,33 +249,74 @@ private fun DownloadQueueItem(
             else -> "Download failed"
         }
     }
+    val downloaded = entry.uri != null
     val size = if (entry.active) formatDownloadSizePair(entry.bytes, entry.total) else formatFileSize(entry.bytes)
-    Column {
-        ListItem(headlineContent = { Text(entry.item.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-            supportingContent = {
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text("$state · $size")
-                    entry.error?.let { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                    if (retrying || (entry.status == DownloadManager.STATUS_RUNNING && entry.total <= 0)) {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
-                    } else if (entry.active && entry.total > 0) {
-                        LinearProgressIndicator(progress = { (entry.bytes.toFloat() / entry.total).coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth())
-                    }
+    Surface(
+        modifier = Modifier.fillMaxWidth().then(
+            if (downloaded && !selecting) Modifier.clip(MaterialTheme.shapes.large).tvFocusHighlight().clickable(onClick = manage)
+            else Modifier,
+        ),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            DownloadArtwork(entry.item, artwork, Modifier.size(width = 76.dp, height = 54.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(entry.item.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    val metadata = listOfNotNull(
+                        episodeDisplayTag(entry.item.playbackSeason, entry.item.playbackEpisode)
+                            ?.takeUnless { entry.item.title.contains(it, ignoreCase = true) },
+                        state, size,
+                    ).joinToString(" · ")
+                    Text(metadata, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-            }, trailingContent = {
-                if (selecting) Checkbox(selected, onCheckedChange = { select() })
-            })
-        if (!selecting) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.End) {
-            if (play != null) TextButton(onClick = play, modifier = Modifier.tvFocusHighlight()) { Text(appStringResource(R.string.ui_home_play)) }
-            if (entry.canPause || entry.manuallyPaused) TextButton(onClick = pause, enabled = !changingQueue, modifier = Modifier.tvFocusHighlight()) {
-                Text(appStringResource(if (entry.manuallyPaused) R.string.ui_action_resume else R.string.ui_action_pause))
+                entry.error?.let { Text(it, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                if (retrying || (entry.status == DownloadManager.STATUS_RUNNING && entry.total <= 0)) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else if (entry.active && entry.total > 0) {
+                    LinearProgressIndicator(progress = { (entry.bytes.toFloat() / entry.total).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth())
+                }
             }
-            if (entry.status == DownloadManager.STATUS_FAILED && entry.canRetry) {
-                TextButton(onClick = retry, enabled = !retrying, modifier = Modifier.tvFocusHighlight()) { Text(appStringResource(R.string.setup_retry)) }
+            if (selecting) Checkbox(selected, onCheckedChange = { select() })
+            else if (downloaded) {
+                DownloadIcon(R.drawable.ic_action_info, appStringResource(R.string.app_text_details), onClick = manage)
+            } else {
+                if (entry.canPause || entry.manuallyPaused) {
+                    DownloadIcon(if (entry.manuallyPaused) R.drawable.ic_action_play else R.drawable.ic_pause,
+                        appStringResource(if (entry.manuallyPaused) R.string.ui_action_resume else R.string.ui_action_pause),
+                        enabled = !changingQueue, onClick = pause)
+                } else if (entry.status == DownloadManager.STATUS_FAILED && entry.canRetry) {
+                    DownloadIcon(R.drawable.ic_player_replay, appStringResource(R.string.setup_retry), !retrying, retry)
+                }
+                DownloadIcon(R.drawable.ic_action_trash, appStringResource(if (entry.active) R.string.nuvora_cancel else R.string.ui_action_remove),
+                    !retrying, remove)
             }
-            TextButton(onClick = remove, enabled = !retrying, modifier = Modifier.tvFocusHighlight()) { Text(appStringResource(if (entry.active) R.string.nuvora_cancel else R.string.ui_action_remove)) }
         }
-        HorizontalDivider()
     }
+}
+
+@Composable
+private fun DownloadIcon(icon: Int, label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.tvFocusHighlight()) {
+        Icon(painterResource(icon), label, Modifier.size(21.dp))
+    }
+}
+
+@Composable
+internal fun DownloadArtwork(item: MediaItem, artwork: TmdbService, modifier: Modifier) {
+    val candidates = remember(item) {
+        val episode = currentEpisodeOf(item)
+        continueWatchingArtwork(item, episode?.posterUrl, episode?.headers.orEmpty())
+    }
+    val first = candidates.firstOrNull()
+    TmdbArtwork(first?.url, wide = true, artwork, modifier.clip(MaterialTheme.shapes.small),
+        headers = first?.headers.orEmpty(), alternatives = candidates.drop(1), fallback = {
+            Icon(painterResource(R.drawable.ic_action_download), null, Modifier.align(Alignment.Center).size(21.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        })
 }

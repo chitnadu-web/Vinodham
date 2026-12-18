@@ -88,8 +88,8 @@ internal class DownloadRepository(context: Context) {
         val known = extension(address.pathSegments.lastOrNull())
         val request = requestFor(address, stream)
         val head = probe(request.newBuilder().head().build())
-        if (head?.extension != null) return DownloadFile(head.extension, head.size)
-        if (head?.size != null && known != null) return DownloadFile(known, head.size)
+        if (head?.extension != null) return DownloadFile(head.extension, head.size, head.validator)
+        if (head?.size != null && known != null) return DownloadFile(known, head.size, head.validator)
         val range = probe(request.newBuilder().header("Range", "bytes=0-${SourceProbeBytes - 1}").build())
         val suffix = range?.extension ?: known ?: throw IOException("This source does not expose a downloadable video file")
         return DownloadFile(suffix, range?.size ?: head?.size, range?.validator)
@@ -223,6 +223,7 @@ internal class DownloadRepository(context: Context) {
     private fun requestFor(url: HttpUrl, stream: StreamResult): Request {
         return Request.Builder().url(url).apply {
             validDownloadHeaders(stream).forEach { (name, value) -> addHeader(name, value) }
+            header("Accept-Encoding", "identity")
         }.build()
     }
 
@@ -243,7 +244,13 @@ internal class DownloadRepository(context: Context) {
                     extension(response.request.url.pathSegments.lastOrNull()) ?: "mp4".takeIf { prefix == MediaPrefix.IsoMedia }
                 val length = if (response.code == 206) response.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
                     else response.header("Content-Length")?.toLongOrNull()
-                Probe(extension, length?.takeIf { it > 0 }, downloadValidator(response).takeIf { response.code == 206 })
+                val supportsRanges = response.code == 206 || (request.method == "HEAD" &&
+                    response.header("Accept-Ranges").equals("bytes", ignoreCase = true))
+                val identityEncoding = response.header("Content-Encoding").let {
+                    it == null || it.equals("identity", ignoreCase = true)
+                }
+                Probe(extension, length?.takeIf { it > 0 },
+                    downloadValidator(response).takeIf { supportsRanges && identityEncoding })
             }
         } catch (_: IOException) { null }
     }
@@ -257,10 +264,6 @@ private val mediaTypes = mapOf(
     "video/mp4" to "mp4", "video/x-matroska" to "mkv", "video/webm" to "webm", "video/quicktime" to "mov",
     "video/mp2t" to "ts", "video/x-m4v" to "m4v", "video/x-msvideo" to "avi", "video/mpeg" to "mpeg",
 )
-internal val unsupportedTypes = setOf("application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/x-mpegurl",
-    "application/dash+xml", "text/html", "application/json")
-private val headerName = Regex("[!#$%&'*+.^_`|~0-9A-Za-z-]+")
-private val reservedHeaders = setOf("range", "if-range", "host", "content-length", "connection", "transfer-encoding", "accept-encoding")
 private val dispositionName = Regex("""filename\s*=\s*"?([^";]+)""", RegexOption.IGNORE_CASE)
 
 internal fun downloadAddress(stream: StreamResult): HttpUrl {
@@ -273,7 +276,4 @@ internal fun downloadAddress(stream: StreamResult): HttpUrl {
     return address
 }
 
-internal fun validDownloadHeaders(stream: StreamResult) = stream.headers.filter { (name, value) ->
-    name.matches(headerName) && name.lowercase(Locale.ROOT) !in reservedHeaders && '\r' !in value && '\n' !in value
-}.withDefaultMediaUserAgent()
-
+internal fun validDownloadHeaders(stream: StreamResult) = downloadRequestHeaders(stream.headers)

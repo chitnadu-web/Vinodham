@@ -14,6 +14,17 @@ internal class DownloadNotifications(context: Context) {
     private val app = context.applicationContext
     private val manager = checkNotNull(app.getSystemService(NotificationManager::class.java))
 
+    fun queued(task: DownloadQueue.Task) {
+        if (allowed()) send(task.job, queuedNotification(task))
+    }
+
+    fun queuedNotification(task: DownloadQueue.Task): Notification = notification(task)
+        .setSmallIcon(android.R.drawable.stat_sys_download)
+        .setContentText("Waiting to download")
+        .setOngoing(true)
+        .addAction(Notification.Action.Builder(null, "Pause", pauseAction(task)).build())
+        .build()
+
     fun progress(task: DownloadQueue.Task, bytes: Long, size: Long) {
         if (!allowed()) return
         val percent = if (size > 0) (bytes.toDouble() / size * 100).toInt().coerceIn(0, 100) else 0
