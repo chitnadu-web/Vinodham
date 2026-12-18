@@ -1,6 +1,5 @@
 package com.devxrohan.nuvora
 
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 import android.text.Html
 import org.json.JSONArray
@@ -21,10 +20,13 @@ internal enum class MediaKind {
     }
 }
 
-internal data class SubtitleFile(val url: String, val label: String, val language: String?) {
-    fun json() = JSONObject().put("url", url).put("label", label).put("lang", language)
+internal data class SubtitleFile(
+    val url: String, val label: String, val language: String?, val headers: Map<String, String> = emptyMap(),
+) {
+    fun json() = JSONObject().put("url", url).put("label", label).put("lang", language).put("headers", JSONObject(headers))
     companion object {
-        fun from(value: JSONObject) = SubtitleFile(value.optString("url"), value.optString("label", "Unknown"), value.text("lang"))
+        fun from(value: JSONObject) = SubtitleFile(value.optString("url"), value.optString("label", "Unknown"),
+            value.text("lang"), value.stringMap("headers").validMediaRequestHeaders())
     }
 }
 
@@ -44,6 +46,9 @@ internal data class StreamResult(
     val drmKeyType: String? = null,
     val drmKeyRequestParameters: Map<String, String> = emptyMap(),
     val addonOrigin: String? = null,
+    val formatHint: String? = null,
+    val stremioSubtitleHints: Map<String, String> = emptyMap(),
+    val linkDetails: Map<String, String> = emptyMap(),
 ) {
     val displaySource: String
         get() = buildSourceDetail(providerName.takeUnless { it.trim().equals("Unknown", ignoreCase = true) }, source)
@@ -54,7 +59,8 @@ internal data class StreamResult(
         .put("appLocalMedia", appLocalMedia).put("type", streamType).put("drmScheme", drmScheme)
         .put("drmKid", drmKid).put("drmKey", drmKey).put("licenseUrl", licenseUrl)
         .put("drmKeyType", drmKeyType).put("drmKeyRequestParameters", JSONObject(drmKeyRequestParameters))
-        .put("addonOrigin", addonOrigin)
+        .put("addonOrigin", addonOrigin).put("formatHint", formatHint)
+        .put("stremioSubtitleHints", JSONObject(stremioSubtitleHints)).put("linkDetails", JSONObject(linkDetails))
 
     companion object {
         fun from(value: JSONObject): StreamResult = StreamResult(
@@ -73,6 +79,9 @@ internal data class StreamResult(
             drmKeyType = value.text("drmKeyType"),
             drmKeyRequestParameters = value.stringMap("drmKeyRequestParameters"),
             addonOrigin = value.text("addonOrigin"),
+            formatHint = value.text("formatHint"),
+            stremioSubtitleHints = value.stringMap("stremioSubtitleHints"),
+            linkDetails = value.stringMap("linkDetails"),
         )
     }
 }
@@ -168,6 +177,7 @@ internal data class MediaItem(
     val playbackSeason: Int? = null,
     val playbackEpisode: Int? = null,
     val playbackParentUrl: String? = null,
+    val imdbRating: Double? = null,
 ) {
     fun json(): JSONObject = JSONObject()
         .put("title", title).put("url", url).put("posterUrl", posterUrl)
@@ -182,7 +192,7 @@ internal data class MediaItem(
         .put("streams", JSONArray(streams.map(StreamResult::json))).put("tmdbId", tmdbId).put("imdbId", imdbId)
         .put("source", source).put("addonUrl", addonUrl).put("streamAddonUrl", streamAddonUrl).put("addonType", addonType)
         .put("playbackSeason", playbackSeason).put("playbackEpisode", playbackEpisode)
-        .put("playbackParentUrl", playbackParentUrl)
+        .put("playbackParentUrl", playbackParentUrl).put("imdbRating", imdbRating)
 
     companion object {
         fun from(value: JSONObject): MediaItem {
@@ -230,6 +240,7 @@ internal data class MediaItem(
                 playbackSeason = value.number("playbackSeason"),
                 playbackEpisode = value.number("playbackEpisode"),
                 playbackParentUrl = value.text("playbackParentUrl"),
+                imdbRating = value.optDouble("imdbRating").takeIf { it.isFinite() && it in 0.0..10.0 },
             )
         }
     }
@@ -250,5 +261,4 @@ internal fun JSONObject.stringMap(key: String): Map<String, String> =
     optJSONObject(key)?.let { obj -> obj.keys().asSequence().mapNotNull { name -> obj.text(name)?.let { name to it } }.toMap() }.orEmpty()
 
 internal fun StreamResult.mayExpireQuickly(): Boolean =
-    url.toHttpUrlOrNull()?.encodedQuery != null ||
-        headers.keys.any { it.equals("Authorization", true) || it.equals("Cookie", true) }
+    mediaMayExpireQuickly(url, headers)

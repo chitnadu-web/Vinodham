@@ -14,9 +14,6 @@ import java.util.concurrent.TimeUnit
 import javax.xml.parsers.ParserConfigurationException
 import javax.xml.parsers.SAXParserFactory
 
-internal fun HttpUrl.looksLikeDash(): Boolean =
-    encodedPath.endsWith(".mpd", ignoreCase = true) || encodedQuery.orEmpty().contains(".mpd", ignoreCase = true)
-
 private const val DashMaxBytes = 2L * 1024 * 1024
 private val dashClient by lazy { AppNetwork.builder().callTimeout(8, TimeUnit.SECONDS).followRedirects(false).build() }
 

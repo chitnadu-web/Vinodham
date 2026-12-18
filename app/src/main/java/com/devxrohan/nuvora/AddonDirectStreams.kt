@@ -71,12 +71,21 @@ internal fun parseDirectAddonStream(row: JSONObject, addonName: String): StreamR
         row.text("drmKid"), row.text("drmKey"), row.text("licenseUrl"),
         streamType = row.text("streamType") ?: row.text("type"), drmScheme = row.text("drmScheme"),
         drmKeyType = row.text("drmKeyType"), drmKeyRequestParameters = row.stringMap("drmKeyRequestParameters"),
+        formatHint = text.take(512),
+        linkDetails = sourceLinkDetails(row, addonName),
+        stremioSubtitleHints = buildMap {
+            hints?.text("videoHash")?.takeIf { it.matches(Regex("[0-9a-fA-F]{16}")) }?.let { put("videoHash", it) }
+            hints?.optLong("videoSize")?.takeIf { it > 0 }?.let { put("videoSize", it.toString()) }
+            filename?.takeIf { it.length in 1..300 && it.none { c -> c.isISOControl() || c in "/\\:?" } }
+                ?.let { put("filename", it) }
+        },
     )
 }
 
 internal fun addonSourceIds(contentId: String, videoId: String, item: MediaItem, season: Int?, episode: Int?): List<String> {
     val bases = listOfNotNull(item.imdbId?.takeIf { it.matches(Regex("tt[0-9]+")) },
-        item.tmdbId?.takeIf { it > 0 }?.let { "tmdb:$it" })
+        item.tmdbId?.takeIf { it > 0 }?.let { "tmdb:$it" },
+        item.syncData["anilist"]?.toIntOrNull()?.takeIf { it > 0 }?.let { "anilist:$it" })
     val alternate = when {
         season != null && season >= 0 && episode != null && episode > 0 -> bases.map { "$it:$season:$episode" }
         videoId == contentId && item.kind == MediaKind.movie -> bases

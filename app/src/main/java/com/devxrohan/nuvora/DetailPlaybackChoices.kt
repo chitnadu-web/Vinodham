@@ -95,6 +95,7 @@ internal fun TelevisionDetailActions(
                 }
             }
             LaunchedEffect(focus) {
+                if (navigation?.restoreEpisode != null) return@LaunchedEffect
                 withFrameNanos { }
                 focus.requestFocus()
             }

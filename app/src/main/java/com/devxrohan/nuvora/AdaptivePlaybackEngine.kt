@@ -1,6 +1,14 @@
 package com.devxrohan.nuvora
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.RectF
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
+import android.view.SurfaceView
+import android.view.TextureView
 import android.media.audiofx.AudioEffect
 import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
@@ -46,6 +54,8 @@ import com.lingjhf.vlc_player.NativeVlcPlayer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -79,6 +89,7 @@ internal class AdaptivePlaybackEngine(
     private var exo: ExoPlayer? = null
     private var exoView: PlayerView? = null
     private var captionStyle = textOnlyCaptionStyle(android.graphics.Color.WHITE, outline = true)
+    private var captionRaise = 0f
     private var ticker: Job? = null
     private var enhancer: LoudnessEnhancer? = null
     private var requestedVolume = 100
@@ -96,6 +107,53 @@ internal class AdaptivePlaybackEngine(
     private var sidecarDelayUs = 0L
     @Volatile private var adaptiveAudioDelayUs = 0L
     private var torrentReadCursor: AtomicLong? = null
+
+    suspend fun captureSwitchFrame(): Bitmap? {
+        val surface = exoView?.videoSurfaceView
+            ?: if (nativeDelegate.isInitialized()) native.videoTexture() else null
+        if (surface == null || surface.width <= 0 || surface.height <= 0 ||
+            container.width <= 0 || container.height <= 0) return null
+
+        val scale = minOf(1f, 1280f / maxOf(container.width, container.height))
+        val width = (surface.width * scale).roundToInt().coerceAtLeast(1)
+        val height = (surface.height * scale).roundToInt().coerceAtLeast(1)
+        val frame = when (surface) {
+            is TextureView -> surface.takeIf { it.isAvailable }?.getBitmap(width, height)
+            is SurfaceView -> if (surface.holder.surface.isValid) {
+                suspendCancellableCoroutine { continuation ->
+                    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                    try {
+                        PixelCopy.request(surface, bitmap, { result ->
+                            if (result == PixelCopy.SUCCESS && continuation.isActive) continuation.resume(bitmap)
+                            else {
+                                bitmap.recycle()
+                                if (continuation.isActive) continuation.resume(null)
+                            }
+                        }, Handler(Looper.getMainLooper()))
+                    } catch (_: IllegalArgumentException) {
+                        bitmap.recycle()
+                        continuation.resume(null)
+                    }
+                }
+            } else null
+            else -> null
+        } ?: return null
+        val origin = IntArray(2).also(container::getLocationInWindow)
+        val offset = IntArray(2).also(surface::getLocationInWindow)
+        val left = (offset[0] - origin[0]) * scale
+        val top = (offset[1] - origin[1]) * scale
+        return try {
+            Bitmap.createBitmap((container.width * scale).roundToInt().coerceAtLeast(1),
+                (container.height * scale).roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888).also { viewport ->
+                Canvas(viewport).apply {
+                    drawColor(android.graphics.Color.BLACK)
+                    drawBitmap(frame, null, RectF(left, top, left + width, top + height), null)
+                }
+            }
+        } finally {
+            frame.recycle()
+        }
+    }
 
     fun torrentReaderOffset(): Long? = torrentReadCursor?.get()?.takeIf { it > 0L }
 
@@ -164,7 +222,12 @@ internal class AdaptivePlaybackEngine(
         }
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(10_000, if (metered) 20_000 else 40_000, 1_500, 3_000)
-            .setBackBuffer(if (metered) 5_000 else 15_000, true)
+            .setBackBuffer(when {
+                live -> 0
+                metered -> 5_000
+                formatMime != null -> 20_000
+                else -> 15_000
+            }, true)
             .setPrioritizeTimeOverSizeThresholds(false)
         bufferMb?.let { loadControl.setTargetBufferBytes(it.coerceIn(8, 512) * 1024 * 1024) }
         val sources = DefaultMediaSourceFactory(mediaData, IndexedMediaExtractors())
@@ -310,6 +373,7 @@ internal class AdaptivePlaybackEngine(
                 .setLicenseRequestHeaders(license.headers)
                 .build(),
         )
+        if (!live) engine.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
         engine.setMediaItem(item.build(),
             if (live) C.TIME_UNSET else start)
         applyAdaptiveVolume(engine, engine.audioSessionId)
@@ -466,6 +530,7 @@ internal class AdaptivePlaybackEngine(
     suspend fun setSubtitleLook(textScale: Int, color: Int, backgroundColor: Int,
         backgroundOpacity: Int, outlineThickness: Int, raise: Double): Boolean {
         captionStyle = textOnlyCaptionStyle(color, outline = outlineThickness > 0)
+        captionRaise = raise.toFloat().coerceIn(0f, .20f)
         if (exo == null) return native.setSubtitleLook(textScale, color, backgroundColor, backgroundOpacity, outlineThickness, raise)
         val subtitles = exoView?.subtitleView ?: return false
         subtitles.applyCaptionStyle()
@@ -475,6 +540,7 @@ internal class AdaptivePlaybackEngine(
     private fun SubtitleView.applyCaptionStyle() {
         setApplyEmbeddedStyles(false)
         setStyle(captionStyle)
+        setBottomPaddingFraction(SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION + captionRaise)
     }
 
     private fun textOnlyCaptionStyle(color: Int, outline: Boolean) = CaptionStyleCompat(

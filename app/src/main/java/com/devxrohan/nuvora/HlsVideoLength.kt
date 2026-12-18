@@ -9,12 +9,6 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToLong
 
-internal fun HttpUrl.looksLikeHls(): Boolean {
-    val path = encodedPath.lowercase()
-    return path.endsWith(".m3u8") || path.endsWith(".m3u") ||
-        encodedQuery.orEmpty().contains(".m3u8", ignoreCase = true)
-}
-
 private const val PLAYLIST_LIMIT_BYTES = 4L * 1024 * 1024
 private val playlistClient = AppNetwork.builder().callTimeout(8, TimeUnit.SECONDS).build()
 
