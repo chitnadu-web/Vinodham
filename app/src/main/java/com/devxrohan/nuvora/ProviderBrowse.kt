@@ -411,7 +411,7 @@ internal fun ProviderBrowseScreen(
                         val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
                         SearchResultShelf(appStringResource(R.string.catalog_search_best_matches), null,
                             bestMatches, ProviderTitle::key, rowState, firstFocus = firstMatchFocus) { title, modifier ->
-                            ProviderPoster(title, artwork, catalog, modifier, tmdbKey = tmdbKey) {
+                            ProviderPoster(title, artwork, catalog, modifier, catalogCard = true, tmdbKey = tmdbKey) {
                                 suggestionPanel = false
                                 searchHistory.record(term)
                                 openTitle(title)
@@ -430,7 +430,7 @@ internal fun ProviderBrowseScreen(
                                     val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
                                     SearchResultShelf(section.name, "CloudStream", section.titles.distinctBy(ProviderTitle::key),
                                         ProviderTitle::key, rowState, firstFocus = rowFocus) { title, modifier ->
-                                        ProviderPoster(title, artwork, catalog, modifier, tmdbKey = tmdbKey) {
+                                        ProviderPoster(title, artwork, catalog, modifier, catalogCard = true, tmdbKey = tmdbKey) {
                                             suggestionPanel = false
                                             searchHistory.record(term)
                                             openTitle(title)

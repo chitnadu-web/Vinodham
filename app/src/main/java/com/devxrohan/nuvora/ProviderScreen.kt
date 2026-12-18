@@ -88,7 +88,7 @@ internal fun ProviderScreen(
                         CatalogChoiceButton(onClick = { showInstalled = true }) { Text(appStringResource(R.string.setup_installed)) }
                     }
                 }
-                if (catalog != null || checkUpdates != null) {
+                if (target == "repositories" && (catalog != null || checkUpdates != null)) {
                     SettingsGroup("Extension tools") {
                         if (catalog != null) SettingsActionTile("Test extensions", "Check each installed provider individually",
                             enabled = !operationBusy, open = { testExtensions = true })

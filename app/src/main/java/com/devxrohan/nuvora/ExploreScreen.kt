@@ -240,7 +240,7 @@ internal fun <T> ExploreGrid(
     val expanded = close != null
     val pageModifier = if (expanded) Modifier.pageEntrance(label) else Modifier
     Column(Modifier.fillMaxSize().then(pageModifier).then(if (searchResults) Modifier else Modifier.statusBarsPadding())) {
-        if (!searchResults || hasResults) Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(start = 16.dp, end = 8.dp)
+        if (!searchResults) Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(start = 16.dp, end = 8.dp)
             .heightIn(min = 50.dp),
             horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,

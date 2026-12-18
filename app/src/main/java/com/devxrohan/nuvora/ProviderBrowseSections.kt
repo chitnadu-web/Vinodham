@@ -123,14 +123,14 @@ internal fun AdditionalCatalogSection(
                     val title = TmdbTitle(0, item.type, media.title, media.posterUrl, media.bannerUrl,
                         media.year?.toString().orEmpty(), media.description.orEmpty())
                     Box {
-                        PosterCard(title, artwork, false, posterModifier(index == 0)) { openAddon(item) }
+                        PosterCard(title, artwork, false, posterModifier(index == 0), catalogCard = true) { openAddon(item) }
                         ProviderBadge(item.owner.name, item.owner.manifest.text("logo"), artwork,
                             Modifier.align(Alignment.TopEnd).padding(5.dp).size(27.dp))
                     }
                 }
                 is CatalogSearchSection.Nuvio -> itemsIndexed(section.titles, key = { _, title -> title.key }) { index, title ->
                     Box {
-                        PosterCard(title, artwork, false, posterModifier(index == 0)) { openNuvio(title) }
+                        PosterCard(title, artwork, false, posterModifier(index == 0), catalogCard = true) { openNuvio(title) }
                         nuvioBadge?.let { (name, icon) ->
                             ProviderBadge(name, icon, artwork, Modifier.align(Alignment.TopEnd).padding(5.dp).size(27.dp))
                         }

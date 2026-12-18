@@ -114,7 +114,8 @@ internal fun <T> ExploreCatalogSearch(
                         reply.copy(titles = matches).also { if (page == 1) cachedPage = results to it }
                     }, close = null, firstSearchFocus = firstMatch) { item, modifier ->
                     val title = titleOf(item)
-                    MultimediaCard(title.title, title.poster, artwork, overlay = false, modifier.fillMaxWidth()) { open(item) }
+                    MultimediaCard(title.title, title.poster, artwork, overlay = false, modifier.fillMaxWidth(),
+                        catalogCard = true) { open(item) }
                 }
             }
         }
