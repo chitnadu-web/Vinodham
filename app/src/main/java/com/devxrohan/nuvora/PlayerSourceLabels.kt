@@ -32,6 +32,9 @@ internal fun playerSourceLabel(stream: StreamResult): PlayerSourceLabel {
     val provider = stream.providerName.trim().takeUnless { it.isEmpty() || it.equals("Unknown", true) }
     val title = when {
         provider != null && cleaned.isEmpty() -> provider
+        provider != null && (
+            cleaned.startsWith("$provider ·", true) || cleaned.startsWith("$provider -", true)
+        ) -> cleaned
         provider != null && !provider.equals(cleaned, true) -> "$provider · $cleaned"
         cleaned.isNotBlank() -> cleaned
         else -> stream.displaySource

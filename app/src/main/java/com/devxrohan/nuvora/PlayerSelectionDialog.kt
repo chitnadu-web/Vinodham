@@ -2,8 +2,9 @@ package com.devxrohan.nuvora
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -20,12 +21,13 @@ import com.lingjhf.vlc_player.NativePlaybackState
 
 @Composable
 internal fun PlayerSelectionDialog(
-    sourcesMode: Boolean, data: PlayerPanelData, playbackState: NativePlaybackState,
+    sourcesMode: Boolean, data: PlayerPanelData, playbackState: NativePlaybackState, artwork: TmdbService,
     audioTracks: List<Pair<Int, String>>, subtitleTracks: List<Pair<Int, String>>,
     sidecarTracks: List<SidecarTrack>, selectedSidecar: SidecarTrack?,
-    onFindMoreSources: (() -> Unit)?, onPickSource: (Int) -> Unit, onPickQuality: (Int?) -> Unit,
+    onFindMoreSources: (() -> Unit)?, loadingAdditionalSources: Boolean = false, onPickSource: (Int) -> Unit, onPickQuality: (Int?) -> Unit,
     onPickAudio: (Int) -> Unit, onPickSubtitle: (Int) -> Unit, onPickSidecar: (SidecarTrack) -> Unit,
-    onOpenLocalSubtitle: () -> Unit, onSubtitleOptions: () -> Unit, onClose: () -> Unit,
+    onOpenLocalSubtitle: () -> Unit, onSearchSubtitles: () -> Unit, onClose: () -> Unit,
+    subtitleSettings: @Composable (Modifier) -> Unit,
 ) {
     val remote = usesTelevisionLayout()
     var source by remember { mutableIntStateOf(data.activeSource) }
@@ -34,13 +36,50 @@ internal fun PlayerSelectionDialog(
     var subtitleChanged by remember { mutableStateOf(false) }
     var sidecar by remember { mutableStateOf(selectedSidecar) }
     var quality by remember { mutableStateOf(data.qualityPick) }
+    var providerFilter by remember { mutableStateOf<String?>(null) }
+    val sourceGroups = remember(data.sources) {
+        data.sources.groupBy { it.addonOrigin ?: it.providerName }
+    }
+    val visibleSources = remember(data.sources, providerFilter) {
+        data.sources.withIndex().filter { (_, stream) ->
+            providerFilter == null || (stream.addonOrigin ?: stream.providerName) == providerFilter
+        }
+    }
     val subtitleList = remember(source, data.activeSource, data.sources, sidecarTracks) {
         if (source == data.activeSource) sidecarTracks
         else (data.sources.getOrNull(source)?.playerSidecars().orEmpty() + sidecarTracks.filterNot { it.fromSource })
             .distinctBy(SidecarTrack::url)
     }
     val initialFocus = remember { FocusRequester() }
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    val settingsBackFocus = remember { FocusRequester() }
+    val settingsButtonFocus = remember { FocusRequester() }
+    val subtitleScroll = rememberLazyListState()
+    var showSubtitleSettings by remember { mutableStateOf(false) }
+    var restoreSettingsButton by remember { mutableStateOf(false) }
+    fun closeSettings() { showSubtitleSettings = false; restoreSettingsButton = true }
+
+    Dialog(onDismissRequest = { if (showSubtitleSettings) closeSettings() else onClose() },
+        properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        if (showSubtitleSettings) {
+            Surface(Modifier.fillMaxWidth(.90f).widthIn(max = 620.dp), shape = MaterialTheme.shapes.extraLarge) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        PlayerIcon(R.drawable.ic_player_back, appStringResource(R.string.setup_previous),
+                            modifier = Modifier.focusRequester(settingsBackFocus), onClick = ::closeSettings)
+                        Text(appStringResource(R.string.app_text_subtitle_settings), style = MaterialTheme.typography.titleLarge)
+                    }
+                    HorizontalDivider()
+                    subtitleSettings(Modifier.fillMaxWidth().heightIn(max = if (remote) 340.dp else 220.dp))
+                }
+            }
+            LaunchedEffect(remote) {
+                if (remote) {
+                    withFrameNanos { }
+                    settingsBackFocus.requestFocus()
+                }
+            }
+            return@Dialog
+        }
         Surface(Modifier.fillMaxWidth(.90f).widthIn(max = 960.dp), shape = MaterialTheme.shapes.extraLarge) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(appStringResource(if (sourcesMode) R.string.ui_player_source_title else R.string.ui_player_tracks_title), style = MaterialTheme.typography.titleLarge)
@@ -48,13 +87,26 @@ internal fun PlayerSelectionDialog(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Column(Modifier.weight(1f)) {
                         Text(appStringResource(if (sourcesMode) R.string.app_text_sources else R.string.ui_player_video_title), style = MaterialTheme.typography.titleMedium)
+                        if (sourcesMode && sourceGroups.size > 1) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                item {
+                                    FilterChip(providerFilter == null, onClick = { providerFilter = null },
+                                        label = { Text("All providers") }, modifier = Modifier.tvFocusHighlight())
+                                }
+                                items(sourceGroups.keys.toList(), key = { it }) { provider ->
+                                    FilterChip(providerFilter == provider, onClick = { providerFilter = provider },
+                                        label = { Text(sourceGroups.getValue(provider).first().providerName) },
+                                        modifier = Modifier.tvFocusHighlight())
+                                }
+                            }
+                        }
                         LazyColumn {
                             if (sourcesMode) {
                                 if (data.sources.isEmpty()) item { Text(appStringResource(R.string.app_text_looking_for_sources)) }
-                                itemsIndexed(data.sources, key = { index, stream -> index.toString() + ":" + stream.url }) { index, stream ->
+                                items(visibleSources, key = { entry -> "${entry.index}:${entry.value.url}" }) { (index, stream) ->
                                     val label = playerSourceLabel(stream)
-                                    PlayerRadioRow(listOfNotNull(label.title, label.quality, label.size).joinToString(" · "),
-                                        source == index) {
+                                    PlayerRadioRow(label.title, source == index,
+                                        badges = { StreamFormatBadges(stream, artwork, size = label.size) }) {
                                         if (source != index) {
                                             source = index
                                             subtitleChanged = false
@@ -63,8 +115,11 @@ internal fun PlayerSelectionDialog(
                                         }
                                     }
                                 }
+                                if (loadingAdditionalSources) item {
+                                    LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp))
+                                }
                                 if (onFindMoreSources != null) item {
-                                    TextButton(onClick = onFindMoreSources, modifier = Modifier.tvFocusHighlight()) { Text(appStringResource(R.string.ui_nuvora_find_more_sources)) }
+                                    DialogActionButton(onClick = onFindMoreSources) { Text(appStringResource(R.string.ui_nuvora_find_more_sources)) }
                                 }
                             } else {
                                 item {
@@ -80,7 +135,7 @@ internal fun PlayerSelectionDialog(
                     VerticalDivider()
                     Column(Modifier.weight(1f)) {
                         Text(appStringResource(if (sourcesMode) R.string.ui_player_subtitles_title else R.string.ui_player_audio_title), style = MaterialTheme.typography.titleMedium)
-                        LazyColumn {
+                        LazyColumn(state = subtitleScroll) {
                             if (sourcesMode) {
                                 item {
                                     PlayerRadioRow("Off", sidecar == null && subtitle < 0) {
@@ -102,8 +157,26 @@ internal fun PlayerSelectionDialog(
                                         sidecar = track
                                     }
                                 }
-                                item { TextButton(onClick = onOpenLocalSubtitle, modifier = Modifier.tvFocusHighlight()) { Text(appStringResource(R.string.app_text_load_subtitle_file)) } }
-                                item { TextButton(onClick = onSubtitleOptions, modifier = Modifier.tvFocusHighlight()) { Text(appStringResource(R.string.app_text_subtitle_options)) } }
+                                item {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        DialogActionButton(onClick = onOpenLocalSubtitle, modifier = Modifier.weight(1f),
+                                            contentPadding = PaddingValues(horizontal = 7.dp, vertical = 4.dp)) {
+                                            Text(appStringResource(R.string.app_text_load_subtitle_file),
+                                                style = MaterialTheme.typography.labelMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                        }
+                                        DialogActionButton(onClick = { showSubtitleSettings = true },
+                                            modifier = Modifier.weight(1f).focusRequester(settingsButtonFocus),
+                                            contentPadding = PaddingValues(horizontal = 7.dp, vertical = 4.dp)) {
+                                            Text(appStringResource(R.string.app_text_subtitle_settings),
+                                                style = MaterialTheme.typography.labelMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                        }
+                                    }
+                                }
+                                item {
+                                    TextButton(onClick = onSearchSubtitles, modifier = Modifier.tvFocusHighlight()) {
+                                        Text(appStringResource(R.string.app_text_search_subtitles_online))
+                                    }
+                                }
                             } else {
                                 if (audioTracks.none { it.first >= 0 }) item { Text(appStringResource(R.string.app_text_no_audio_tracks_reported)) }
                                 items(audioTracks.filter { it.first >= 0 }, key = { it.first }) { (id, label) ->
@@ -115,8 +188,8 @@ internal fun PlayerSelectionDialog(
                 }
                 HorizontalDivider()
                 Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = onClose, modifier = Modifier.tvFocusHighlight()) { Text(appStringResource(R.string.nuvora_cancel)) }
-                    Button(onClick = {
+                    DialogActionButton(onClick = onClose) { Text(appStringResource(R.string.nuvora_cancel)) }
+                    DialogActionButton(onClick = {
                         if (sourcesMode) {
                             val picked = sidecar
                             if (subtitleChanged) {
@@ -127,19 +200,29 @@ internal fun PlayerSelectionDialog(
                             if (audio >= 0 && audio != playbackState.audioTrack) onPickAudio(audio)
                             if (quality != data.qualityPick) onPickQuality(quality) else onClose()
                         }
-                    }, modifier = Modifier.focusRequester(initialFocus).tvFocusHighlight()) { Text(appStringResource(R.string.ui_sort_apply)) }
+                    }, modifier = Modifier.focusRequester(initialFocus)) { Text(appStringResource(R.string.ui_sort_apply)) }
                 }
             }
         }
-        LaunchedEffect(remote) { if (remote) { withFrameNanos { }; initialFocus.requestFocus() } }
+        LaunchedEffect(remote, restoreSettingsButton) {
+            if (remote) {
+                withFrameNanos { }
+                if (restoreSettingsButton) {
+                    if (!runCatching { settingsButtonFocus.requestFocus() }.getOrDefault(false)) initialFocus.requestFocus()
+                } else initialFocus.requestFocus()
+            }
+        }
     }
 }
 
 @Composable
-private fun PlayerRadioRow(label: String, selected: Boolean, pick: () -> Unit) {
+private fun PlayerRadioRow(label: String, selected: Boolean, badges: (@Composable () -> Unit)? = null, pick: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).tvFocusHighlight(MaterialTheme.shapes.small)
         .selectable(selected, role = Role.RadioButton, onClick = pick), verticalAlignment = Alignment.CenterVertically) {
         RadioButton(selected, onClick = null, modifier = Modifier.padding(end = 8.dp))
-        Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f).padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            badges?.invoke()
+        }
     }
 }

@@ -2,6 +2,8 @@ package com.devxrohan.nuvora
 
 import okio.BufferedSource
 
+internal const val SourceProbeBytes = 1024L
+
 internal enum class MediaPrefix { Hls, Dash, Html, Json, IsoMedia, Unknown }
 
 private val htmlStart = Regex("""^(?:<!--[\s\S]*?-->\s*)*<(?:!doctype\s+html|html|head|body)\b""")

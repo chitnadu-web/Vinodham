@@ -3,8 +3,6 @@ package com.devxrohan.nuvora
 import okhttp3.HttpUrl
 import java.util.Locale
 
-internal const val SourceProbeBytes = 1024L
-
 internal fun mayBeSourcePage(contentType: String?): Boolean {
     val type = contentType.orEmpty().trim().lowercase(Locale.ROOT)
     return type.isEmpty() || "html" in type || "octet-stream" in type || "json" in type ||

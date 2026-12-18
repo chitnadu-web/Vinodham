@@ -5,11 +5,7 @@ import okhttp3.HttpUrl
 internal enum class SourceAccess { Verification, Blocked }
 
 internal fun sourceAccessFromHeaders(header: (String) -> String?): SourceAccess? =
-    SourceAccess.Verification.takeIf {
-        sequenceOf("CF-Mitigated", "X-Amzn-Waf-Action", "X-Vercel-Mitigated").any { name ->
-            header(name)?.trim().equals("challenge", true)
-        }
-    }
+    SourceAccess.Verification.takeIf { isMediaVerificationResponse(header) }
 
 internal fun shouldInspectAccessPage(status: Int, type: String?, server: String?): Boolean {
     if (!mayBeSourcePage(type)) return false
