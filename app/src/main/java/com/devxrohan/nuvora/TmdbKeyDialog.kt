@@ -41,7 +41,7 @@ internal fun TmdbKeyDialog(initialKey: String, catalog: TmdbService, close: () -
             }
         },
         confirmButton = {
-            TextButton(enabled = !checking, onClick = {
+            DialogActionButton(enabled = !checking, onClick = {
                 val key = normalizedTmdbKey(input)
                 when {
                     key.isEmpty() -> { save(""); close() }
@@ -63,6 +63,6 @@ internal fun TmdbKeyDialog(initialKey: String, catalog: TmdbService, close: () -
                 }
             }) { Text(appStringResource(R.string.nuvora_save)) }
         },
-        dismissButton = { TextButton(onClick = close) { Text(appStringResource(R.string.nuvora_cancel)) } },
+        dismissButton = { DialogActionButton(onClick = close) { Text(appStringResource(R.string.nuvora_cancel)) } },
     )
 }

@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -70,11 +72,11 @@ internal fun ProviderHero(
     actions: HeroActions<ProviderTitle>,
 ) {
     val slides = remember(titles) {
-        titles.map { CatalogHeroSlide(it.name.ifBlank { it.provider.name }, it.poster, listOfNotNull(it.year?.toString()), artworkHeaders = it.posterHeaders) }
+        titles.map { CatalogHeroSlide(it.name.ifBlank { it.provider.name }, it.poster, mediaPresentationLabels(it.watchlistItem()), artworkHeaders = it.posterHeaders) }
     }
     CatalogHero(slides, artwork, remote, actions.forItems { index: Int -> titles[index] },
         cached = { catalog.cachedHero(titles[it]) },
-        enrich = { catalog.hero(titles[it]) },
+        enrich = { catalog.hero(titles[it], artwork) },
     )
 }
 
@@ -119,7 +121,7 @@ internal fun CatalogHero(
         listOf(index, (index + 1) % slides.size).distinct().forEach { candidate ->
             if (candidate !in richSlides) launch {
                 try {
-                    val loaded = kotlinx.coroutines.withTimeoutOrNull(5_000) { enrich(candidate) } ?: slides[candidate]
+                    val loaded = kotlinx.coroutines.withTimeoutOrNull(8_000) { enrich(candidate) } ?: slides[candidate]
                     richSlides[candidate] = loaded
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
@@ -166,18 +168,14 @@ internal fun CatalogHero(
                         }
                     }
                     val image = logo
-                    if (image == null && enrich != null && index !in richSlides) {
-                        val phase = rememberShimmerPhase()
-                        Box(Modifier.width(146.dp).height(24.dp).clip(RoundedCornerShape(5.dp)).shimmerPlaceholder(phase))
-                        Box(Modifier.width(95.dp).height(12.dp).clip(RoundedCornerShape(4.dp)).shimmerPlaceholder(phase))
-                    } else if (image == null || slide.logo == null) {
+                    if (image == null || slide.logo == null) {
                         Text(slide.title, color = Color.White, style = MaterialTheme.typography.headlineMedium,
                             maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                     } else {
                         Image(image.asImageBitmap(), contentDescription = slide.title,
                             Modifier.widthIn(max = 280.dp).heightIn(max = 92.dp), contentScale = ContentScale.Fit)
                     }
-                    if ((enrich == null || index in richSlides) && slide.metadata.isNotEmpty()) Text(slide.metadata.joinToString("  ·  "),
+                    if (slide.metadata.isNotEmpty()) Text(slide.metadata.joinToString("  ·  "),
                         color = Color.White.copy(alpha = .8f), maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                 }
             }
@@ -284,10 +282,20 @@ private fun TelevisionCatalogHero(
 }
 
 @Composable
-internal fun ProviderPoster(title: ProviderTitle, artwork: TmdbService, modifier: Modifier = Modifier, catalogCard: Boolean = false, open: () -> Unit) {
+internal fun ProviderPoster(
+    title: ProviderTitle, artwork: TmdbService, catalog: ProviderCatalog, modifier: Modifier = Modifier,
+    catalogCard: Boolean = false, tmdbKey: String = "", open: () -> Unit,
+) {
     val width = if (usesTelevisionLayout()) televisionBrowseMetrics().posterWidth else 138.dp
-    MultimediaCard(title.name, title.poster, artwork, overlay = false, modifier = modifier.width(width), catalogCard = catalogCard,
-        posterHeaders = title.posterHeaders, open = open)
+    key(title.key, title.kind, title.year, tmdbKey) {
+        MultimediaCard(title.name, title.poster, artwork, overlay = false, modifier = modifier.width(width), catalogCard = catalogCard,
+            posterHeaders = title.posterHeaders, refreshPoster = { catalog.posterAlternatives(title) },
+            fallbackPoster = {
+                try { artwork.providerPoster(title.watchlistItem(), tmdbKey)?.let { ArtworkCandidate(it, emptyMap()) } }
+                catch (_: java.io.IOException) { null }
+                catch (_: org.json.JSONException) { null }
+            }, open = open)
+    }
 }
 
 @Composable
@@ -301,14 +309,19 @@ internal fun ContinueWatchingShelf(
     actionsFor: String?,
     showActions: (String?) -> Unit,
     onActionCardBounds: (Rect) -> Unit,
+    refreshArtwork: suspend (HistoryItem) -> List<ArtworkCandidate>,
 ) {
     val television = usesTelevisionLayout()
     val clearFocus = remember { FocusRequester() }
+    val firstCardFocus = remember { FocusRequester() }
+    val rowState = rememberLazyListState()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         var confirmClear by remember { mutableStateOf(false) }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(appStringResource(R.string.ui_continue_watching), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-            TextButton(onClick = { confirmClear = true }, modifier = Modifier.focusRequester(clearFocus).tvFocusHighlight()) {
+            TextButton(onClick = { confirmClear = true }, modifier = Modifier.focusRequester(clearFocus)
+                .then(if (television && history.isNotEmpty()) Modifier.focusProperties { down = firstCardFocus } else Modifier)
+                .tvFocusHighlight()) {
                 Text(appStringResource(R.string.app_text_clear_all))
             }
         }
@@ -316,13 +329,11 @@ internal fun ContinueWatchingShelf(
             onDismissRequest = { confirmClear = false },
             title = { Text(appStringResource(R.string.app_text_clear_continue_watching)) },
             text = { Text(appStringResource(R.string.app_text_saved_playback_positions_will_be_removed)) },
-            confirmButton = { TextButton(onClick = { confirmClear = false; clear() },
-                modifier = Modifier.tvFocusHighlight()) { Text(appStringResource(R.string.app_text_clear_all)) } },
-            dismissButton = { TextButton(onClick = { confirmClear = false },
-                modifier = Modifier.tvFocusHighlight()) { Text(appStringResource(R.string.nuvora_cancel)) } },
+            confirmButton = { DialogActionButton(onClick = { confirmClear = false; clear() }) { Text(appStringResource(R.string.app_text_clear_all)) } },
+            dismissButton = { DialogActionButton(onClick = { confirmClear = false }) { Text(appStringResource(R.string.nuvora_cancel)) } },
         )
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(history, key = { it.item.url }, contentType = { "resume" }) { entry ->
+        LazyRow(state = rowState, contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            itemsIndexed(history, key = { _, entry -> entry.item.parentPlaybackUrl }, contentType = { _, _ -> "resume" }) { index, entry ->
                 val item = entry.item
                 val actions = actionsFor == item.url
                 val progress = entry.progress.toFloat().coerceIn(0f, 1f)
@@ -341,14 +352,17 @@ internal fun ContinueWatchingShelf(
                     else Modifier
                 Box(Modifier.width(222.dp).aspectRatio(BackdropAspectRatio).then(activeBounds).clip(shape).tvFocusHighlight(shape)) {
                     Box(Modifier.matchParentSize().focusRequester(cardFocus)
+                        .then(if (television && index == rowState.firstVisibleItemIndex) Modifier.focusRequester(firstCardFocus) else Modifier)
                         .then(if (television) Modifier.focusProperties { up = clearFocus } else Modifier).combinedClickable(
                         onClick = { if (actions) showActions(null) else resume(entry) },
                         onLongClick = { showActions(if (actions) null else item.url) },
                         onLongClickLabel = appStringResource(R.string.app_text_show_playback_actions),
                     )) {
-                        TmdbArtwork(entry.episodePosterUrl ?: item.bannerUrl ?: item.posterUrl.takeIf(String::isNotBlank),
-                            true, artwork, Modifier.matchParentSize(),
-                            headers = item.headers.takeIf { item.source == "cloudstream" }.orEmpty())
+                        val candidates = remember(entry.episodePosterUrl, entry.episodePosterHeaders, item.bannerUrl, item.posterUrl, item.headers) {
+                            continueWatchingArtwork(item, entry.episodePosterUrl, entry.episodePosterHeaders)
+                        }
+                        TmdbArtwork(null, true, artwork, Modifier.matchParentSize(), alternatives = candidates,
+                            refreshAlternatives = if (item.source == "cloudstream") ({ refreshArtwork(entry) }) else null)
                         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                             .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .94f))))
                             .padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -381,6 +395,15 @@ internal fun ContinueWatchingShelf(
             }
         }
     }
+}
+
+internal fun continueWatchingArtwork(item: MediaItem, episodePoster: String?, episodeHeaders: Map<String, String>): List<ArtworkCandidate> {
+    val providerHeaders = item.headers.takeIf { item.source == "cloudstream" }.orEmpty()
+    return listOfNotNull(
+        episodePoster?.takeIf(String::isNotBlank)?.let { ArtworkCandidate(it, episodeHeaders.ifEmpty { providerHeaders }) },
+        item.bannerUrl?.takeIf(String::isNotBlank)?.let { ArtworkCandidate(it, providerHeaders) },
+        item.posterUrl.takeIf(String::isNotBlank)?.let { ArtworkCandidate(it, providerHeaders) },
+    )
 }
 
 private fun watchClock(ms: Long): String {

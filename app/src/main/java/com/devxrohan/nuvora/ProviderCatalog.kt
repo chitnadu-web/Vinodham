@@ -7,6 +7,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -34,6 +35,13 @@ internal data class ProviderTitle(val provider: ProviderRef, val name: String, v
     fun contentTypeMetadata() = contentType?.let { mapOf("providerContentType" to it) }.orEmpty()
 }
 
+private fun providerImageAddress(raw: String?, page: String): String? {
+    val image = raw?.trim()?.takeIf(String::isNotEmpty) ?: return null
+    if (image.startsWith("//") || image.toHttpUrlOrNull() != null) return image
+    if (image.contains(':')) return null
+    return page.toHttpUrlOrNull()?.resolve(image)?.toString()
+}
+
 private val releaseYearPattern = Regex("""\b(?:18|19|20|21)\d{2}\b""")
 
 private fun JSONObject.providerReleaseYear(): Int? =
@@ -54,9 +62,14 @@ internal class ProviderCatalog(
         storage = homeStorage, versionOf = versionOf)
     private data class DetailCacheEntry(val until: Long, val modified: Long, val value: ProviderTitleDetail)
     private val detailsCache = android.util.LruCache<String, DetailCacheEntry>(20)
-    private data class ProviderRequest(val provider: String, val version: Long, val value: String)
+    private data class ProviderRequest(
+        val provider: String, val version: Long, val value: String, val backgroundArtwork: Boolean = false,
+    )
     private data class Timed<T>(val until: Long, val result: T)
     private val detailRequests = RequestCoalescer<ProviderRequest, ProviderTitleDetail>()
+    private val posterRequests = RequestCoalescer<ProviderRequest, List<ArtworkCandidate>>()
+    private val posterFallbacks = android.util.LruCache<ProviderRequest, Timed<List<ArtworkCandidate>>>(120)
+    private val posterSlots = Semaphore(2)
     private val searches = RequestCoalescer<ProviderRequest, List<ProviderTitle>>()
     private val searchCache = android.util.LruCache<ProviderRequest, Timed<List<ProviderTitle>>>(120)
     private val linkRequests = RequestCoalescer<ProviderRequest, List<StreamResult>>()
@@ -66,25 +79,26 @@ internal class ProviderCatalog(
 
     fun cachedHero(title: ProviderTitle): CatalogHeroSlide? {
         val record = heroCache.getString(title.key, null)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null
-        if (record.optLong("modified") != versionOf(title.provider) ||
+        if (record.optInt("metadataVersion") != 2 || record.optLong("modified") != versionOf(title.provider) ||
             System.currentTimeMillis() - record.optLong("savedAt") !in 0..86_400_000L) return null
         val labels = record.optJSONArray("labels")
         val metadata = (0 until (labels?.length() ?: 0)).mapNotNull { labels?.optString(it)?.takeIf(String::isNotBlank) }
         return CatalogHeroSlide(record.optString("name", title.name), record.text("backdrop") ?: title.poster, metadata, record.text("logo"), record.stringMap("headers").ifEmpty { title.posterHeaders })
     }
 
-    suspend fun hero(title: ProviderTitle): CatalogHeroSlide =
+    suspend fun hero(title: ProviderTitle, artwork: TmdbService? = null): CatalogHeroSlide =
         heroLocks[(title.key.hashCode() and Int.MAX_VALUE) % heroLocks.size].withLock {
             cachedHero(title)?.let { return@withLock it }
             val version = versionOf(title.provider)
             val item = details(title).item
             val year = item.year ?: title.year
-            val tags = listOfNotNull(year?.toString()) + item.tags.take(3)
+            val imdb = item.imdbRating ?: artwork?.imdbRating(item)
+            val tags = mediaPresentationLabels(item.copy(year = year), imdb)
             val name = item.title.ifBlank { title.name.ifBlank { title.provider.name } }
             val backdrop = item.bannerUrl ?: title.poster ?: item.posterUrl.takeIf(String::isNotBlank)
             val headers = if (backdrop == title.poster) title.posterHeaders.ifEmpty { item.headers } else item.headers
             val now = System.currentTimeMillis()
-            val record = JSONObject().put("name", name).put("labels", JSONArray(tags)).put("backdrop", backdrop)
+            val record = JSONObject().put("metadataVersion", 2).put("name", name).put("labels", JSONArray(tags)).put("backdrop", backdrop)
                 .put("logo", item.logoUrl).put("headers", JSONObject(headers))
                 .put("savedAt", now).put("modified", version)
             synchronized(heroCache) {
@@ -134,10 +148,22 @@ internal class ProviderCatalog(
         return sections
     }
 
-    suspend fun search(provider: ProviderRef, query: String): List<ProviderTitle> {
+    suspend fun diagnosticHome(provider: ProviderRef): List<ProviderTitle> {
+        if (!provider.hasHome) return emptyList()
+        val params = provider.params().put("allowVerificationPage", false)
+        provider.homeSections.firstOrNull()?.let { params.put("section", it) }
+        return objectCall("mainPage", params).objects("sections")
+            .filter { it.text("error") == null }
+            .flatMap { it.objects("items") }
+            .mapNotNull { title(provider, it, allowMissingName = true) }
+            .distinctBy(ProviderTitle::key)
+    }
+
+    suspend fun search(provider: ProviderRef, query: String, refresh: Boolean = false): List<ProviderTitle> {
         val key = ProviderRequest(provider.key, versionOf(provider), query.trim())
         return searches.await(key) {
             val now = android.os.SystemClock.elapsedRealtime()
+            if (refresh) searchCache.remove(key)
             searchCache.get(key)?.takeIf { it.until > now }?.result ?: objectCall("search",
                 provider.params().put("query", key.value))
                 .objects("items").mapNotNull { title(provider, it) }.distinctBy(ProviderTitle::key)
@@ -165,31 +191,59 @@ internal class ProviderCatalog(
         query: String,
         onFailure: (index: Int, provider: ProviderRef, issue: String) -> Unit = { _, _, _ -> },
         onResult: (index: Int, section: ProviderSection) -> Unit,
-    ) = coroutineScope {
-        val gate = Semaphore(4)
-        providers.forEachIndexed { index, provider ->
-            launch {
-                gate.withPermit {
-                    val found = try {
-                        search(provider, query)
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (error: Exception) {
-                        onFailure(index, provider, providerFailureMessage(error))
-                        return@withPermit
+    ) {
+        kotlinx.coroutines.withTimeoutOrNull(30_000L) {
+            coroutineScope {
+                val gate = Semaphore(6)
+                providers.forEachIndexed { index, provider ->
+                    launch {
+                        gate.withPermit {
+                            val found = try {
+                                kotlinx.coroutines.withTimeoutOrNull(8_000L) { search(provider, query) }
+                                    ?: throw java.io.IOException("Provider search timed out")
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                onFailure(index, provider, providerFailureMessage(error))
+                                return@withPermit
+                            }
+                            onResult(index, ProviderSection(provider.name, found, provider.key))
+                        }
                     }
-                    onResult(index, ProviderSection(provider.name, found, provider.key))
                 }
             }
         }
     }
 
-    suspend fun details(title: ProviderTitle): ProviderTitleDetail {
+    suspend fun posterAlternatives(title: ProviderTitle): List<ArtworkCandidate> {
+        val key = ProviderRequest(title.provider.key, versionOf(title.provider), title.url, backgroundArtwork = true)
+        return posterRequests.await(key) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            posterFallbacks.get(key)?.takeIf { now < it.until }?.let { return@await it.result }
+            val item = try {
+                posterSlots.withPermit {
+                    kotlinx.coroutines.withTimeoutOrNull(4_500L) { details(title, backgroundArtwork = true).item }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) { null }
+            val candidates = listOfNotNull(
+                item?.posterUrl?.takeIf(String::isNotBlank)?.let { ArtworkCandidate(it, item.headers) },
+            )
+            val ttl = if (candidates.isEmpty()) 60_000L else 600_000L
+            posterFallbacks.put(key, Timed(android.os.SystemClock.elapsedRealtime() + ttl, candidates))
+            candidates
+        }
+    }
+
+    suspend fun details(title: ProviderTitle, backgroundArtwork: Boolean = false, refresh: Boolean = false): ProviderTitleDetail {
         val modified = versionOf(title.provider)
-        return detailRequests.await(ProviderRequest(title.provider.key, modified, title.url)) {
+        return detailRequests.await(ProviderRequest(title.provider.key, modified, title.url, backgroundArtwork)) {
             val elapsed = android.os.SystemClock.elapsedRealtime()
+            if (refresh) detailsCache.remove(title.key)
             detailsCache.get(title.key)?.takeIf { it.modified == modified && elapsed < it.until }?.let { return@await it.value }
-            val data = objectCall("load", title.provider.params().put("url", title.url))
+            val data = objectCall("load", title.provider.params().put("url", title.url)
+                .put("backgroundArtwork", backgroundArtwork))
             val episodeItems = data.objects("episodes").map { episode ->
                 MediaEpisode.from(JSONObject(episode.toString())
                     .put("url", episode.text("data"))
@@ -200,16 +254,22 @@ internal class ProviderCatalog(
             }
             val item = MediaItem.from(JSONObject(data.toString())
                 .put("title", data.text("name") ?: title.name)
+                .put("posterUrl", providerImageAddress(data.text("posterUrl"), title.url) ?: title.poster)
+                .put("backgroundPosterUrl", providerImageAddress(data.text("backgroundPosterUrl") ?: data.text("bannerUrl"), title.url))
                 .put("year", data.providerReleaseYear() ?: title.year)
                 .put("description", data.text("plot"))
                 .put("provider", title.provider.name)
                 .put("source", "cloudstream")
                 .put("syncData", data.optJSONObject("syncIds"))
                 .put("headers", JSONObject(data.stringMap("posterHeaders").ifEmpty { title.posterHeaders }))
-                .put("episodes", JSONArray(episodeItems.map(MediaEpisode::json))))
+                .put("episodes", JSONArray(numberProviderEpisodes(episodeItems).map(MediaEpisode::json))))
             ProviderTitleDetail(
                 title, item.copy(syncData = item.syncData + ("providerKey" to title.provider.key) + title.contentTypeMetadata()), data.text("dataUrl"),
-            ).also { detailsCache.put(title.key, DetailCacheEntry(android.os.SystemClock.elapsedRealtime() + 600_000L, modified, it)) }
+            ).also {
+                if (!backgroundArtwork) {
+                    detailsCache.put(title.key, DetailCacheEntry(android.os.SystemClock.elapsedRealtime() + 600_000L, modified, it))
+                }
+            }
         }
     }
 
@@ -279,7 +339,7 @@ internal class ProviderCatalog(
         // Some providers return poster-only catalog cards and supply the title on the details call.
         val name = data.text("name") ?: data.text("title") ?: if (allowMissingName) "" else return null
         val type = data.text("type") ?: data.text("contentType")
-        return ProviderTitle(provider, name, address, data.text("posterUrl"), MediaKind.from(type), data.providerReleaseYear(), type,
+        return ProviderTitle(provider, name, address, providerImageAddress(data.text("posterUrl"), address), MediaKind.from(type), data.providerReleaseYear(), type,
             data.stringMap("posterHeaders"))
     }
 }
