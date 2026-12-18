@@ -239,10 +239,13 @@ internal fun ProviderDetailDialog(
                         Text(current?.title ?: title.name, style = MaterialTheme.typography.headlineMedium, maxLines = 3,
                             overflow = TextOverflow.Ellipsis)
                     }
-                    val metadata = listOfNotNull(title.provider.name, current?.contentRating,
-                        (current?.year ?: title.year)?.toString(), current?.duration?.let { "$it min" },
-                        current?.score?.let { String.format(java.util.Locale.getDefault(), "%.1f", it) })
-                    Text(metadata.joinToString(" · "), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val item = current ?: title.watchlistItem()
+                    val imdb by produceState(item.imdbRating, item.url, item.imdbId, current != null) {
+                        if (current != null && value == null) value = artwork.imdbRating(item)
+                    }
+                    val metadata = listOfNotNull(title.provider.name, item.contentRating) +
+                        mediaPresentationLabels(item, imdb, tags = 0)
+                    Text(metadata.distinct().joinToString(" · "), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (wide) Box(if (television) Modifier else Modifier.padding(horizontal = inset)) {
                     DetailHero(current?.bannerUrl, artwork, true, poster = poster, artworkContent = heroArtwork, heading = heading)
@@ -295,7 +298,7 @@ internal fun ProviderDetailDialog(
                 if (current.tags.isNotEmpty()) item(key = "tags") {
                     FlowRow(Modifier.padding(horizontal = inset), horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        current.tags.distinct().forEach { tag ->
+                        current.tags.distinct().take(5).forEach { tag ->
                             Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
                                 Text(tag, Modifier.padding(horizontal = 11.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium)
                             }
@@ -332,7 +335,8 @@ internal fun ProviderDetailDialog(
                             DetailEpisodeRow("${choice.episode}. ${choice.name.ifBlank { "Episode ${choice.episode}" }}",
                                 choice.posterUrl?.takeIf(String::isNotBlank) ?: current.bannerUrl?.takeIf(String::isNotBlank)
                                     ?: current.posterUrl, choice.runtime, artwork, action,
-                                watchHistory = history.progressFor(epItem)) {
+                                watchHistory = history.progressFor(epItem), focusKey = providerEpisodeKey(choice),
+                                headers = choice.headers.takeIf { !choice.posterUrl.isNullOrBlank() }.orEmpty().ifEmpty { current.headers }) {
                                 if (choice.url.isNotBlank()) DetailDownloadButton(
                                     entry = entry,
                                     onStart = { launchDownload(epItem, choice.url) }, onManage = { manageId = it.id },

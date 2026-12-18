@@ -38,6 +38,8 @@ internal fun MultimediaCard(
     modifier: Modifier,
     catalogCard: Boolean = false,
     posterHeaders: Map<String, String> = emptyMap(),
+    refreshPoster: (suspend () -> List<ArtworkCandidate>)? = null,
+    fallbackPoster: (suspend () -> ArtworkCandidate?)? = null,
     open: () -> Unit,
 ) {
     val shape = RoundedCornerShape(12.dp)
@@ -49,7 +51,7 @@ internal fun MultimediaCard(
     Column(modifier.mediaCardFocus(shape).clip(shape).then(label).clickable(onClick = open)) {
         Box {
             TmdbArtwork(poster, false, catalog, Modifier.fillMaxWidth().aspectRatio(PosterAspectRatio),
-                shimmer = true, headers = posterHeaders)
+                shimmer = true, headers = posterHeaders, refreshAlternatives = refreshPoster, lastResort = fallbackPoster)
             if (placement == CatalogTitlePlacement.Inside) Text(
                 title,
                 modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()

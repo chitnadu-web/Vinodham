@@ -7,7 +7,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -74,7 +73,6 @@ internal fun <T> SearchResultShelf(
     itemKey: (T) -> String,
     state: LazyListState,
     firstFocus: androidx.compose.ui.focus.FocusRequester? = null,
-    tvGrid: LazyGridState? = null,
     card: @Composable (T, Modifier) -> Unit,
 ) {
     ProviderBrowseSection(title, source, searchResults = true) {
@@ -83,7 +81,7 @@ internal fun <T> SearchResultShelf(
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(posterWidth),
                 modifier = Modifier.fillMaxWidth().heightIn(max = 390.dp).focusRestorer(),
-                state = tvGrid ?: rememberLazyGridState(),
+                state = rememberLazyGridState(),
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -109,6 +107,7 @@ internal fun AdditionalCatalogSection(
     openAddon: (AddonMedia) -> Unit,
     openNuvio: (TmdbTitle) -> Unit,
     firstFocus: androidx.compose.ui.focus.FocusRequester? = null,
+    nuvioBadge: Pair<String, String?>? = null,
 ) {
     val remote = usesTelevisionLayout()
     fun posterModifier(first: Boolean): Modifier {
@@ -123,10 +122,19 @@ internal fun AdditionalCatalogSection(
                     val media = item.item
                     val title = TmdbTitle(0, item.type, media.title, media.posterUrl, media.bannerUrl,
                         media.year?.toString().orEmpty(), media.description.orEmpty())
-                    PosterCard(title, artwork, false, posterModifier(index == 0)) { openAddon(item) }
+                    Box {
+                        PosterCard(title, artwork, false, posterModifier(index == 0)) { openAddon(item) }
+                        ProviderBadge(item.owner.name, item.owner.manifest.text("logo"), artwork,
+                            Modifier.align(Alignment.TopEnd).padding(5.dp).size(27.dp))
+                    }
                 }
                 is CatalogSearchSection.Nuvio -> itemsIndexed(section.titles, key = { _, title -> title.key }) { index, title ->
-                    PosterCard(title, artwork, false, posterModifier(index == 0)) { openNuvio(title) }
+                    Box {
+                        PosterCard(title, artwork, false, posterModifier(index == 0)) { openNuvio(title) }
+                        nuvioBadge?.let { (name, icon) ->
+                            ProviderBadge(name, icon, artwork, Modifier.align(Alignment.TopEnd).padding(5.dp).size(27.dp))
+                        }
+                    }
                 }
             }
         }
