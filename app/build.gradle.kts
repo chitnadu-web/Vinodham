@@ -55,6 +55,8 @@ val publicDefaults = publicFields.associateWith { field ->
 android {
     namespace = "com.devxrohan.nuvora"
     compileSdk = 37
+    sourceSets["main"].kotlin.directories.add(rootProject.file("shared/catalog").absolutePath)
+    sourceSets["main"].kotlin.directories.add(rootProject.file("shared/integrations").absolutePath)
     defaultConfig {
         applicationId = "com.devxrohan.nuvora"
         minSdk = 26
