@@ -1,7 +1,5 @@
 package com.devxrohan.nuvora
 
-import android.os.SystemClock
-import android.util.LruCache
 import kotlinx.coroutines.CancellationException
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -29,18 +27,39 @@ internal fun segmentAt(segments: List<SkipSegment>, positionMs: Long): SkipSegme
     return segments.firstOrNull { seconds >= it.start && seconds < it.end }
 }
 
+internal data class SkipMedia(
+    val isMovie: Boolean, val season: Int?, val episode: Int?, val imdbId: String?,
+    val tmdbId: Int?, val syncData: Map<String, String>, val duration: Int?,
+)
+
+internal fun shouldOfferNextEpisode(position: Long, duration: Long, segments: List<SkipSegment>): Boolean {
+    val remaining = duration - position
+    return duration > 0 && remaining >= 0 && (remaining <= minOf(30_000L, duration / 5) ||
+        remaining <= minOf(120_000L, duration / 5) &&
+        segments.any { it.type == SkipType.Outro && position >= it.start * 1000 })
+}
+
+private class SkipCache<K, V>(private val limit: Int) {
+    private val entries = LinkedHashMap<K, V>(16, 0.75f, true)
+    @Synchronized fun get(key: K): V? = entries[key]
+    @Synchronized fun put(key: K, value: V) {
+        entries[key] = value
+        if (entries.size > limit) entries.remove(entries.keys.first())
+    }
+}
+
 internal object SkipServices {
     private data class Cached(val expires: Long, val segments: List<SkipSegment>)
-    private val cache = LruCache<String, Cached>(500)
-    private val animeEpisodeIds = LruCache<Pair<String, Int>, Map<Int, String>>(64)
+    private val cache = SkipCache<String, Cached>(500)
+    private val animeEpisodeIds = SkipCache<Pair<String, Int>, Map<Int, String>>(64)
     private val animeIdRequests = RequestCoalescer<Pair<String, Int>, Map<Int, String>>()
-    private val client = AppNetwork.builder().callTimeout(8, TimeUnit.SECONDS).build()
+    private val client = NetworkResolver.builder().callTimeout(8, TimeUnit.SECONDS).build()
     @Volatile private var introRateUntil = 0L
 
-    suspend fun forEpisode(item: MediaItem, introDbEnabled: Boolean, animeSkipClient: String): List<SkipSegment> {
-        val episode = item.playbackEpisode?.takeIf { it > 0 }
-        if (episode == null && item.kind != MediaKind.movie) return emptyList()
-        val season = item.playbackSeason?.takeIf { it >= 0 } ?: 1
+    suspend fun forEpisode(item: SkipMedia, introDbEnabled: Boolean, animeSkipClient: String): List<SkipSegment> {
+        val episode = item.episode?.takeIf { it > 0 }
+        if (episode == null && !item.isMovie) return emptyList()
+        val season = item.season?.takeIf { it >= 0 } ?: 1
         val anilist = sequenceOf("anilist", "anilistId", "anilist_id")
             .mapNotNull { item.syncData[it]?.toIntOrNull()?.takeIf { id -> id > 0 } }.firstOrNull()
         val primary = if (introDbEnabled) introDb(item.imdbId, season, episode) else emptyList()
@@ -54,7 +73,7 @@ internal object SkipServices {
             .filter { segment -> known.none { it.type == segment.type } }
     }
 
-    private suspend fun theIntroDb(item: MediaItem, season: Int, episode: Int?, version: Int): List<SkipSegment> {
+    private suspend fun theIntroDb(item: SkipMedia, season: Int, episode: Int?, version: Int): List<SkipSegment> {
         val identifier = item.tmdbId?.takeIf { it > 0 }?.let { "tmdb_id" to it.toString() }
             ?: item.imdbId?.takeIf { it.matches(Regex("tt[0-9]+")) }?.let { "imdb_id" to it }
             ?: return emptyList()
@@ -71,14 +90,14 @@ internal object SkipServices {
                 if (!response.isSuccessful) return@read emptyList()
                 val json = JSONObject(response.body.string())
                 listOf("intro" to SkipType.Intro, "recap" to SkipType.Recap, "credits" to SkipType.Outro)
-                    .flatMap { (key, type) -> json.objects(key).mapNotNull { it.toSkipSegment(type) } }
+                    .flatMap { (key, type) -> json.skipObjects(key).mapNotNull { it.toSkipSegment(type) } }
             }
         }
     }
 
     private suspend fun introDb(imdb: String?, season: Int, episode: Int?): List<SkipSegment> {
         if (imdb == null || !imdb.matches(Regex("tt[0-9]+"))) return emptyList()
-        if (SystemClock.elapsedRealtime() < introRateUntil) return emptyList()
+        if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) < introRateUntil) return emptyList()
         return cached("intro:$imdb:$season:$episode") {
             val url = "https://api.introdb.app/segments".toHttpUrl().newBuilder()
                 .addQueryParameter("imdb_id", imdb)
@@ -92,7 +111,7 @@ internal object SkipServices {
             client.read(Request.Builder().url(url).build()) { response ->
                 if (response.code == 429) {
                     val seconds = response.header("Retry-After")?.trim()?.toLongOrNull()?.takeIf { it >= 0 } ?: 60
-                    introRateUntil = SystemClock.elapsedRealtime() + seconds.coerceAtMost(300) * 1000
+                    introRateUntil = TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) + seconds.coerceAtMost(300) * 1000
                 }
                 if (!response.isSuccessful) return@read emptyList()
                 val json = JSONObject(response.body.string())
@@ -122,11 +141,11 @@ internal object SkipServices {
             val IDs = animeIdRequests.await(key) {
                 animeEpisodeIds.get(key) ?: run {
                     val show = query(clientId, """query { findShowsByExternalId(service: ANILIST, serviceId: "$anilist") { id } }""")
-                        ?.objects("findShowsByExternalId")?.firstOrNull()?.text("id") ?: return@await emptyMap()
+                        ?.skipObjects("findShowsByExternalId")?.firstOrNull()?.skipText("id") ?: return@await emptyMap()
                     val mapped = query(clientId, """query { findEpisodesByShowId(showId: ${JSONObject.quote(show)}) { id number } }""")
-                        ?.objects("findEpisodesByShowId").orEmpty().mapNotNull { row ->
+                        ?.skipObjects("findEpisodesByShowId").orEmpty().mapNotNull { row ->
                             val number = row.optString("number").toDoubleOrNull()?.takeIf { it > 0 && it == it.toInt().toDouble() }
-                            val id = row.text("id")
+                            val id = row.skipText("id")
                             if (number != null && id != null) number.toInt() to id else null
                         }.toMap()
                     if (mapped.isNotEmpty()) animeEpisodeIds.put(key, mapped)
@@ -135,9 +154,9 @@ internal object SkipServices {
             }
             val episodeId = IDs[episode] ?: return@cached emptyList()
             val timestamps = query(clientId, """query { findTimestampsByEpisodeId(episodeId: ${JSONObject.quote(episodeId)}) { at type { name } } }""")
-                ?.objects("findTimestampsByEpisodeId").orEmpty().filter { it.optDouble("at").isFinite() }.sortedBy { it.optDouble("at") }
+                ?.skipObjects("findTimestampsByEpisodeId").orEmpty().filter { it.optDouble("at").isFinite() }.sortedBy { it.optDouble("at") }
             timestamps.mapIndexedNotNull { index, point ->
-                val type = when (point.optJSONObject("type")?.text("name")?.lowercase()) {
+                val type = when (point.optJSONObject("type")?.skipText("name")?.lowercase()) {
                     "intro", "new intro", "mixed intro" -> SkipType.Intro
                     "credits", "ending", "new credits", "mixed credits" -> SkipType.Outro
                     "preview", "recap" -> SkipType.Recap
@@ -151,7 +170,7 @@ internal object SkipServices {
     }
 
     private suspend fun cached(key: String, work: suspend () -> List<SkipSegment>): List<SkipSegment> {
-        val now = SystemClock.elapsedRealtime()
+        val now = TimeUnit.NANOSECONDS.toMillis(System.nanoTime())
         cache.get(key)?.takeIf { it.expires > now }?.let { return it.segments }
         val data = try { sanitizeSegments(work(), null) }
         catch (cancelled: CancellationException) { throw cancelled }
@@ -168,3 +187,11 @@ internal object SkipServices {
         }
     }
 }
+
+private fun JSONObject.skipObjects(key: String): List<JSONObject> {
+    val rows = optJSONArray(key) ?: return emptyList()
+    return (0 until rows.length()).mapNotNull(rows::optJSONObject)
+}
+
+private fun JSONObject.skipText(key: String): String? =
+    optString(key).takeIf { it.isNotBlank() && !isNull(key) }

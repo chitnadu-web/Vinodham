@@ -63,3 +63,5 @@ internal fun isTorrentAddress(address: String): Boolean {
     val path = runCatching { URI(address).path }.getOrNull() ?: address.substringBefore('?').substringBefore('#')
     return path.endsWith(".torrent", ignoreCase = true)
 }
+
+internal fun ByteArray.torrentHex(): String = joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
