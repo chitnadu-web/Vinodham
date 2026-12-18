@@ -38,26 +38,9 @@ internal fun NuvoraTheme(content: @Composable () -> Unit) {
         )
         else -> dark
     }
-    val type = Typography()
     MaterialTheme(
         colorScheme = colors,
-        typography = type.copy(
-            displayLarge = type.displayLarge.copy(fontFamily = Outfit, fontSize = 32.sp, fontWeight = FontWeight.Bold),
-            displayMedium = type.displayMedium.copy(fontFamily = Outfit, fontSize = 28.sp, fontWeight = FontWeight.Bold),
-            displaySmall = type.displaySmall.copy(fontFamily = Outfit, fontSize = 24.sp, fontWeight = FontWeight.Bold),
-            headlineLarge = type.headlineLarge.copy(fontFamily = Outfit),
-            headlineMedium = type.headlineMedium.copy(fontFamily = Outfit, fontSize = 24.sp, fontWeight = FontWeight.SemiBold),
-            headlineSmall = type.headlineSmall.copy(fontFamily = Outfit),
-            titleLarge = type.titleLarge.copy(fontFamily = Outfit, fontSize = 20.sp, fontWeight = FontWeight.SemiBold),
-            titleMedium = type.titleMedium.copy(fontFamily = Outfit, fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
-            titleSmall = type.titleSmall.copy(fontFamily = Outfit),
-            bodyLarge = type.bodyLarge.copy(fontFamily = Outfit, fontSize = 16.sp),
-            bodyMedium = type.bodyMedium.copy(fontFamily = Outfit, fontSize = 14.sp),
-            bodySmall = type.bodySmall.copy(fontFamily = Outfit, fontSize = 12.sp),
-            labelLarge = type.labelLarge.copy(fontFamily = Outfit, fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
-            labelMedium = type.labelMedium.copy(fontFamily = Outfit),
-            labelSmall = type.labelSmall.copy(fontFamily = Outfit),
-        ),
+        typography = nuvoraTypography(Outfit),
         content = content,
     )
 }

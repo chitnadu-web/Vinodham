@@ -17,7 +17,7 @@ internal enum class CatalogTitlePlacement(val id: String, val label: Int) {
     Hidden("hidden", R.string.ui_catalog_titles_hidden),
 }
 
-internal enum class ExploreMode { movies, anime, stremio }
+internal enum class ExploreMode { movies, anime, stremio, nuvio }
 internal enum class AnimeTitleLanguage { english, romaji, native }
 
 internal enum class PlayerGesture { brightness, volume, none }
@@ -86,16 +86,16 @@ internal data class SettingsState(
     val downloadsUnmeteredOnly: Boolean = false,
     val autoUpdateExtensions: Boolean = true,
     val notifyAppUpdates: Boolean = true,
-    val downloadChunks: Int = 1,
+    val downloadChunks: Int = DEFAULT_DOWNLOAD_CONNECTIONS,
     val downloadDirectory: String? = null,
     val exploreLanguage: String = "en-US",
     val exploreMode: ExploreMode = ExploreMode.movies,
     val animeTitleLanguage: AnimeTitleLanguage = AnimeTitleLanguage.english,
 ) {
     val tmdbKey: String
-        get() = tmdbKeyOverride.ifBlank { nuvioTmdbKeyOverride }.ifBlank { BuildConfig.TMDB_API_KEY }
+        get() = tmdbKeyOverride.ifBlank { nuvioTmdbKeyOverride }
     val nuvioTmdbKey: String
-        get() = nuvioTmdbKeyOverride.ifBlank { tmdbKey }
+        get() = tmdbKey
     val effectiveOpenSubtitlesKey: String
         get() = openSubtitlesKey.ifBlank { BuildConfig.OPENSUBTITLES_API_KEY }
 }
@@ -199,8 +199,10 @@ internal class SettingsRepository(context: Context) {
             else putString("download_directory", cleaned)
         }
     }
-    fun setTmdbKey(value: String) = edit { putString("tmdb_api_key", value.trim()) }
-    fun setNuvioTmdbKey(value: String) = edit { putString("nuvio_tmdb_api_key", value.trim()) }
+    fun setTmdbKey(value: String) = edit {
+        putString("tmdb_api_key", normalizedTmdbKey(value))
+        remove("nuvio_tmdb_api_key")
+    }
 
     private fun read() = SettingsState(
         televisionFullscreen = preferences.getBoolean("tv_fullscreen", false),
@@ -273,7 +275,7 @@ internal class SettingsRepository(context: Context) {
         episodesOldestFirst = preferences.getBoolean("episodes_oldest_first", true),
         downloadsUnmeteredOnly = preferences.getBoolean("downloads_unmetered_only", false),
         downloadConcurrency = preferences.getInt("download_concurrency", 3).coerceIn(1, 10),
-        downloadChunks = preferences.getInt("download_chunks", 1).coerceIn(1, 8),
+        downloadChunks = preferences.getInt("download_chunks", DEFAULT_DOWNLOAD_CONNECTIONS).coerceIn(1, 8),
         downloadDirectory = preferences.getString("download_directory", null)?.takeIf(String::isNotBlank),
         exploreLanguage = preferences.getString("explore_language", "en-US") ?: "en-US",
         exploreMode = ExploreMode.entries.firstOrNull { it.name == preferences.getString("explore_mode_type", null) }

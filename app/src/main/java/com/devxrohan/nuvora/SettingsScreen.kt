@@ -46,11 +46,19 @@ internal fun SettingsScreen(
     openAccounts: () -> Unit,
     openPlayer: () -> Unit,
     page: SettingsPage = SettingsPage.General,
+    openTmdbKeyOnEntry: Boolean = false,
+    consumeTmdbKeyRequest: () -> Unit = {},
     accountsContent: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {},
 ) {
     val context = LocalContext.current
     val remote = usesTelevisionLayout()
     var sheet by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(page, openTmdbKeyOnEntry) {
+        if (page == SettingsPage.Accounts && openTmdbKeyOnEntry) {
+            sheet = "tmdb"
+            consumeTmdbKeyRequest()
+        }
+    }
     var cacheBytes by remember(artwork, page) { mutableLongStateOf(0L) }
     var cacheRevision by remember { mutableIntStateOf(0) }
     var clearingCache by remember { mutableStateOf(false) }
@@ -79,12 +87,12 @@ internal fun SettingsScreen(
         title = { Text(appStringResource(R.string.app_text_clear_watch_history)) },
         text = { Text(appStringResource(R.string.app_text_this_removes_continue_watching_and_saved_episode_progress_on_t)) },
         confirmButton = {
-            TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = {
+            DialogActionButton(onClick = {
                 clearHistory()
                 clearingHistory = false
             }) { Text(appStringResource(R.string.ui_clear_history)) }
         },
-        dismissButton = { TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = { clearingHistory = false }) { Text(appStringResource(R.string.nuvora_cancel)) } },
+        dismissButton = { DialogActionButton(onClick = { clearingHistory = false }) { Text(appStringResource(R.string.nuvora_cancel)) } },
     )
     val system = appStringResource(R.string.nuvora_system)
     val languages = remember { appLanguageOptions() }
@@ -240,7 +248,7 @@ internal fun SettingsScreen(
                         sheet = "animeSkip"
                     }
                     HorizontalDivider()
-                    SettingsTile(appStringResource(R.string.app_text_opensubtitles_api_key), if (settings.effectiveOpenSubtitlesKey.isBlank()) "Optional" else "Configured") {
+                    SettingsTile(appStringResource(R.string.app_text_opensubtitles_api_key), if (settings.effectiveOpenSubtitlesKey.isBlank()) "Direct API only · Stremio add-on needs no key" else "Configured for direct API") {
                         keyInput = settings.openSubtitlesKey
                         sheet = "openSubtitlesKey"
                     }
@@ -313,7 +321,7 @@ internal fun SettingsScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = ::close, modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp)) {
+                DialogActionButton(onClick = ::close) {
                     Text(appStringResource(R.string.nuvora_close))
                 }
             },
@@ -327,7 +335,7 @@ internal fun SettingsScreen(
             title = { Text(appStringResource(R.string.app_text_clear_image_and_video_cache)) },
             text = { Text(appStringResource(R.string.app_text_cached_artwork_and_playback_data_will_be_cleared_saved_downloa)) },
             confirmButton = {
-                TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), enabled = !clearingCache, onClick = {
+                DialogActionButton(enabled = !clearingCache, onClick = {
                     clearingCache = true
                     cacheScope.launch {
                         try {
@@ -344,7 +352,7 @@ internal fun SettingsScreen(
                     }
                 }) { Text(appStringResource(R.string.app_text_clear_cache)) }
             },
-            dismissButton = { TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = ::close) { Text(appStringResource(R.string.nuvora_cancel)) } },
+            dismissButton = { DialogActionButton(onClick = ::close) { Text(appStringResource(R.string.nuvora_cancel)) } },
         )
         "downloadDirectory" -> AlertDialog(
             onDismissRequest = ::close,
@@ -362,14 +370,14 @@ internal fun SettingsScreen(
                             Text(appStringResource(R.string.app_text_choose_folder))
                         }
                         if (settings.downloadDirectory != null) {
-                            TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = { repository.setDownloadDirectory(null) }) {
+                            DialogActionButton(onClick = { repository.setDownloadDirectory(null) }) {
                                 Text(appStringResource(R.string.app_text_reset_to_default))
                             }
                         }
                     }
                 }
             },
-            confirmButton = { TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = ::close) { Text(appStringResource(R.string.nuvora_close)) } },
+            confirmButton = { DialogActionButton(onClick = ::close) { Text(appStringResource(R.string.nuvora_close)) } },
         )
         "downloadConcurrency" -> ChoiceDialog(appStringResource(R.string.app_text_concurrent_downloads), (1..10).map { it.toString() to it.toString() },
             settings.downloadConcurrency.toString(), close = { sheet = null }) { repository.setDownloadConcurrency(it.toInt()) }
@@ -435,7 +443,7 @@ internal fun SettingsScreen(
             onDismissRequest = ::close,
             title = { Text(appStringResource(R.string.ui_player_subtitles_settings)) },
             text = { SubtitleStylePanel(settings, repository, Modifier.heightIn(max = 420.dp), preview = true) },
-            confirmButton = { TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = ::close) { Text(appStringResource(R.string.nuvora_close)) } },
+            confirmButton = { DialogActionButton(onClick = ::close) { Text(appStringResource(R.string.nuvora_close)) } },
         )
         "maxVolume" -> {
             var maximum by rememberSaveable { mutableIntStateOf(settings.maxVolumePercent) }
@@ -455,7 +463,7 @@ internal fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall)
                     }
                 },
-                dismissButton = { TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = ::close) { Text(appStringResource(R.string.nuvora_cancel)) } },
+                dismissButton = { DialogActionButton(onClick = ::close) { Text(appStringResource(R.string.nuvora_cancel)) } },
                 confirmButton = {
                     Button(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = {
                         repository.setMaxVolumePercent(maximum)
@@ -466,7 +474,7 @@ internal fun SettingsScreen(
         }
         "seekDuration" -> ChoiceDialog(appStringResource(R.string.app_text_seek_duration), listOf(5, 10, 15, 20, 30, 60, 120).map { it.toString() to appStringResource(R.string.ui_seconds_count, it) },
             settings.seekSeconds.toString(), ::close) { repository.setSeekSeconds(it.toInt()) }
-        "tmdb" -> TmdbKeyDialog(settings.tmdbKeyOverride, artwork, ::close, repository::setTmdbKey)
+        "tmdb" -> TmdbKeyDialog(settings.tmdbKey, artwork, ::close, repository::setTmdbKey)
         "animeSkip", "openSubtitlesKey", "subdlKey", "subsourceKey" -> AlertDialog(onDismissRequest = ::close,
             title = {
                 Text(when (sheet) {
@@ -481,7 +489,7 @@ internal fun SettingsScreen(
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
         }, confirmButton = {
-            TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = {
+            DialogActionButton(onClick = {
                 when (sheet) {
                     "animeSkip" -> repository.setAnimeSkipClient(keyInput)
                     "openSubtitlesKey" -> repository.setOpenSubtitlesKey(keyInput)
@@ -490,15 +498,14 @@ internal fun SettingsScreen(
                 }
                 close()
             }) { Text(appStringResource(R.string.nuvora_save)) }
-        }, dismissButton = { TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = ::close) { Text(appStringResource(R.string.nuvora_cancel)) } })
+        }, dismissButton = { DialogActionButton(onClick = ::close) { Text(appStringResource(R.string.nuvora_cancel)) } })
     }
 }
 
 @Composable
-private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        Text(title, Modifier.padding(horizontal = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.titleMedium)
+        SettingsGroupHeading(title)
         val colors = MaterialTheme.colorScheme
         val remote = usesTelevisionLayout()
         val groupColor = if (remote) colors.surfaceContainerLow else colors.surfaceContainer
@@ -509,30 +516,43 @@ private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> 
 }
 
 @Composable
-internal fun SettingsTile(title: String, value: String, open: () -> Unit) {
+internal fun SettingsGroupHeading(title: String) {
+    Text(title, Modifier.padding(horizontal = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.titleMedium)
+}
+
+@Composable
+internal fun SettingsTile(title: String, value: String, open: () -> Unit) =
+    SettingsActionTile(title, value, open = open)
+
+@Composable
+internal fun SettingsActionTile(
+    title: String, value: String, enabled: Boolean = true, open: () -> Unit,
+    trailing: (@Composable () -> Unit)? = null,
+) {
     val remote = usesTelevisionLayout()
     ListItem(
         headlineContent = { Text(title, style = MaterialTheme.typography.titleMedium) },
-        supportingContent = { Text(value, color = MaterialTheme.colorScheme.onSurfaceVariant) },
-        trailingContent = {
+        supportingContent = value.takeIf(String::isNotBlank)?.let { { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) } },
+        trailingContent = trailing ?: {
             Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_action_next), null,
                 Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         },
         colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
         modifier = Modifier.fillMaxWidth().heightIn(min = if (remote) 68.dp else 64.dp).tvFocusHighlight(RectangleShape)
-            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = open),
+            .clickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onClick = open),
     )
 }
 
 @Composable
-private fun SettingsSwitchRow(title: String, checked: Boolean, change: (Boolean) -> Unit, description: String? = null) {
+internal fun SettingsSwitchRow(title: String, checked: Boolean, change: (Boolean) -> Unit, description: String? = null, enabled: Boolean = true) {
     val remote = usesTelevisionLayout()
     ListItem(
         headlineContent = { Text(title) },
         supportingContent = description?.let { { Text(it) } },
         modifier = if (remote) Modifier.fillMaxWidth().heightIn(min = 68.dp).tvFocusHighlight(RectangleShape)
-            .toggleable(checked, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = change) else Modifier,
-        trailingContent = { Switch(checked, onCheckedChange = if (remote) null else change) },
+            .toggleable(checked, enabled = enabled, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = change) else Modifier,
+        trailingContent = { Switch(checked, onCheckedChange = if (remote) null else change, enabled = enabled) },
         colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
     )
 }
