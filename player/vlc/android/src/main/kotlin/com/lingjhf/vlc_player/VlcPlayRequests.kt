@@ -6,7 +6,7 @@ package com.lingjhf.vlc_player
 ///
 /// [onWaitingChanged] hears whenever a play starts or stops waiting at the
 /// gate, so a snapshot can say so: the wait is up to a minute with nothing
-/// wrong with the media, which a host must not take for a stall (FORK.md 33).
+/// wrong with the media, which a host must not take for a stall.
 internal class VlcPlayRequests(
     private val gate: VlcStartGate,
     private val onWaitingChanged: () -> Unit = {},

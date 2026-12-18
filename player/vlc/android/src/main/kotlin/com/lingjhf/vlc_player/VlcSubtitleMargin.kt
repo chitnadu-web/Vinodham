@@ -3,7 +3,7 @@ package com.lingjhf.vlc_player
 import kotlin.math.roundToInt
 
 /// How far libVLC raises subtitle lines (`sub-margin`) for a raise given as a
-/// share of the picture's height - VlcSubtitleLook.raise in the Dart package.
+/// share of the picture's height.
 ///
 /// libVLC counts the margin in pixels of whatever it lays the lines out on:
 /// the picture it blends them into - the texture target's, which has no other

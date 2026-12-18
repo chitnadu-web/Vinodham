@@ -1,5 +1,7 @@
 #include <jni.h>
+#include <algorithm>
 #include <chrono>
+#include <thread>
 #include <cstdint>
 #include <string>
 #include "quickjs.h"
@@ -119,7 +121,26 @@ jbyteArray evaluate(JNIEnv* env, const std::string& input, jint timeout, jobject
         while (JS_PromiseState(context, value) == JS_PROMISE_PENDING && Clock::now() < deadline) {
             JSContext* jobContext = nullptr;
             int job = JS_ExecutePendingJob(runtime, &jobContext);
-            if (job <= 0) break;
+            if (job < 0) break;
+            if (job == 0) {
+                JSValue global = JS_GetGlobalObject(context);
+                JSValue tick = JS_GetPropertyStr(context, global, "__nuvio_tick");
+                JS_FreeValue(context, global);
+                if (!JS_IsFunction(context, tick)) {
+                    JS_FreeValue(context, tick);
+                    break;
+                }
+                JSValue result = JS_Call(context, tick, JS_UNDEFINED, 0, nullptr);
+                JS_FreeValue(context, tick);
+                int64_t delay_ms = -1;
+                if (!JS_IsException(result)) JS_ToInt64(context, &delay_ms, result);
+                JS_FreeValue(context, result);
+                if (delay_ms < 0) break;
+                if (delay_ms > 0) {
+                    const auto wake = Clock::now() + std::chrono::milliseconds(std::min<int64_t>(delay_ms, timeout));
+                    std::this_thread::sleep_until(std::min(wake, deadline));
+                }
+            }
         }
         switch (JS_PromiseState(context, value)) {
             case JS_PROMISE_FULFILLED: {

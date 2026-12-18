@@ -2,11 +2,10 @@ package com.lingjhf.vlc_player
 
 /**
  * Keeps a player's view surface alive past its view until the player has
- * stopped (FORK.md 29). [T] is a SurfaceTexture in the platform view, plain
+ * stopped. [T] is a SurfaceTexture in the platform view, plain
  * values in the JVM tests. Main thread only.
  *
- * A TextureView releases its SurfaceTexture when it leaves the window, and
- * Flutter takes a platform view's view away before it disposes the view. A
+ * A TextureView releases its SurfaceTexture when the view leaves the window. A
  * video output that is still drawing - one whose input thread is stuck in a
  * read can neither turn its video off nor stop - then swaps into an abandoned
  * BufferQueue: `EGL_BAD_SURFACE` about 13 times a second until its player

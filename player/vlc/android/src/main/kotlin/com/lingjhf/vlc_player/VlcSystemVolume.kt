@@ -24,7 +24,7 @@ import android.os.Looper
  * - Every AudioManager call is a binder call into the audio service, which can
  *   stall while a Bluetooth route changes, so they run in order on a thread of
  *   their own, as Media3's StreamVolumeManager runs them. Replies and events go
- *   back on the main thread, where Flutter takes them.
+ *   back to the player host on the main thread.
  */
 internal class VlcSystemVolume(context: Context) {
     private val appContext = context.applicationContext

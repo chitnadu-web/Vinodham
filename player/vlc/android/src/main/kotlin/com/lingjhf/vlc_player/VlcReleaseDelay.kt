@@ -5,7 +5,7 @@ package com.lingjhf.vlc_player
  *
  * A device test passes `--vlc-player-release-delay-ms=N` with the player's
  * options to hold a replaced player's video output on its surface for N ms,
- * as a slow or stuck stop does (FORK.md 29). It is read here and left out of
+ * as a slow or stuck stop does. It is read here and left out of
  * the options LibVLC gets, which would refuse an option it doesn't know.
  * Nothing else passes it.
  */

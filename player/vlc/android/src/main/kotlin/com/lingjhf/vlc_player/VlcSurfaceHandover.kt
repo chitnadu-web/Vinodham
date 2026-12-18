@@ -3,7 +3,7 @@ package com.lingjhf.vlc_player
 /**
  * Which player's video surface is on show, and when a replaced player's
  * surface may go: the decisions behind giving every player a surface of its
- * own (FORK.md 29). [P] is a player and [S] its surface - a VLCVideoLayout in
+ * own. [P] is a player and [S] its surface - a VLCVideoLayout in
  * the platform view, plain values in the JVM tests. Main thread only: the
  * platform view applies the [Change]s it returns.
  *

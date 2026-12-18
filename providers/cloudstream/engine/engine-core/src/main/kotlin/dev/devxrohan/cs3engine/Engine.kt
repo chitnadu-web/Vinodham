@@ -239,7 +239,11 @@ class Engine(
         "load" -> timed {
             val api = provider(params)
             val plugin = pluginFile(api)
-            ui.call(plugin) { ui.personCall(plugin) { load(api, params.text("url"), plugin) } }
+            ui.call(plugin) {
+                val url = params.text("url")
+                if (params.path("backgroundArtwork").asBoolean()) load(api, url, plugin)
+                else ui.personCall(plugin) { load(api, url, plugin) }
+            }
         }
         "loadLinks" -> timed {
             val api = provider(params)

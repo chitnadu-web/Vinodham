@@ -15,7 +15,7 @@ import (
 // Start brings up the embedded torrent server.
 //
 // authToken is the per-launch secret that privileged HTTP endpoints require.
-// Callers that need to talk to those endpoints (the Flutter plugin) generate
+// Callers that need to use those endpoints generate
 // one and pass it in. Passing "" mints an unguessable token that nobody holds,
 // which locks the privileged surface rather than opening it.
 func Start(pathdb, port, authToken string, roSets, searchWA bool) {

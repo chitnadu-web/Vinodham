@@ -4,11 +4,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONTokener
 
-/** Native QuickJS entry point. Each request runs inside its own resource-limited runtime. */
-fun interface JavaScriptHost {
-    fun dispatch(channel: String, payload: ByteArray): ByteArray
+/** Host callback invoked by the QuickJS JNI bridge. */
+class JavaScriptHost(private val handle: (String, ByteArray) -> ByteArray) {
+    fun dispatch(channel: String, payload: ByteArray): ByteArray = handle(channel, payload)
 }
 
+/** Native QuickJS entry point. Each request runs inside its own resource-limited runtime. */
 class QuickJsRuntime {
     suspend fun evaluate(program: String, timeoutMillis: Int = 10_000, host: JavaScriptHost? = null): Any? =
         withContext(Dispatchers.IO) {

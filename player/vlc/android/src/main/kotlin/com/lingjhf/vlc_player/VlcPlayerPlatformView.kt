@@ -36,7 +36,7 @@ import org.videolan.libvlc.util.VLCVideoLayout
  * Implements [PlatformView] for the [VlcRenderTarget.VideoLayout] target; a
  * [VlcRenderTarget.Texture] player is never registered as a platform view and
  * the engine never asks it for one. The name predates the texture target and
- * is kept so the Darwin plugins and this one read the same.
+ * is shared by both render paths.
  */
 internal class VlcPlayerPlatformView(
     private val context: Context,
@@ -50,7 +50,7 @@ internal class VlcPlayerPlatformView(
     private val videoLayouts = target as? VlcRenderTarget.VideoLayout
 
     /// The layout the current player draws into. Every player gets its own
-    /// (FORK.md 29); [surfaces] decides which is on show.
+    /// [surfaces] decides which layout is on show.
     private var videoLayout: VLCVideoLayout? = videoLayouts?.newLayout()
 
     /// Which layout is on show, and when a replaced player's layout can go.
@@ -60,7 +60,7 @@ internal class VlcPlayerPlatformView(
     private var pictureAskedFor: MediaPlayer? = null
 
     /// Each player's view surfaces that its views let go of, kept until the
-    /// player has stopped (FORK.md 29).
+    /// player has stopped.
     private val surfaceKeepers = HashMap<MediaPlayer, VlcSurfaceKeeper<SurfaceTexture>>()
 
     /// A test hook: see [VlcReleaseDelay].
@@ -213,7 +213,7 @@ internal class VlcPlayerPlatformView(
             interruption = INTERRUPTION_NONE
             // Reported, not acted on. Whether playback should resume depends on
             // the app lifecycle and the background policy, and both of those
-            // live in Dart; resuming from here would start a film in an app
+            // live in the host; resuming from here would start playback in an app
             // the viewer walked away from ten minutes ago.
             sendSnapshot()
         }
@@ -291,7 +291,7 @@ internal class VlcPlayerPlatformView(
         }
         connect(mediaPlayer)
         // The view target waits for its layout to reach a window; the texture's
-        // surface exists now, and Dart's setSource follows create on the very
+        // surface exists now, and the host's setSource follows create on the very
         // next message, so the vout has to be in place before that lands.
         if (target is VlcRenderTarget.Texture) {
             attachViewsIfNeeded()
@@ -332,8 +332,8 @@ internal class VlcPlayerPlatformView(
             if (lastSource != null) {
                 replacePlayer()
             }
-            // HTTP headers are translated to libVLC options in Dart
-            // (vlc_http_headers.dart). libVLC 3.x can transmit only
+            // The host translates HTTP headers to libVLC options.
+            // libVLC 3.x can transmit only
             // User-Agent and Referer; there is no `http-header` option, and
             // emitting one here silently dropped every header.
             val source = Source(uri, mediaOptions, startPosition)
@@ -412,8 +412,8 @@ internal class VlcPlayerPlatformView(
     /// has stalled keeps the input thread alive for as long as the read
     /// lasts; Nuvora caught its main thread 15 s deep in
     /// `libvlc_media_player_stop` -> `input_Close` -> `vlc_join`. The main
-    /// thread is also Flutter's UI thread, so the app froze and Android killed
-    /// it as not responding, on switching source or on pressing back.
+    /// thread also drives the Android UI. A blocked stop can trigger an
+    /// application-not-responding error during source changes or Back.
     ///
     /// A fresh player has no input to wait for and shares no lock with the
     /// old one, so the next source starts at once, whatever the old one is
@@ -426,20 +426,20 @@ internal class VlcPlayerPlatformView(
         retired.setEventListener(null)
         retired.vlcVout.removeCallback(voutCallback)
         if (target is VlcRenderTarget.Texture) {
-            // One Flutter surface for every player: detached here, on the main
+            // One shared host surface for all players: detached here, on the main
             // thread and before anything else touches it.
             releaseViews()
         } else {
             // Its views stay until its stop has returned: its output draws into
             // a layout of its own, which nothing else uses, and keeps a live
-            // surface for as long as it holds one (FORK.md 29). Its video track
+            // surface for as long as it holds one. Its video track
             // goes now, and its decoder with it; its last picture stays.
             retired.setVideoTrack(-1)
             // Held at its size: libvlc-android's layout listener on its views
             // answers a resize of the container - a rotation, picture-in-
             // picture - by calling into libVLC on this thread when the player
             // has no picture size yet, behind the input lock its stop holds
-            // while it joins a read that hangs (FORK.md 29).
+            // while it joins a read that hangs.
             videoLayout?.let(::pinSize)
             viewsAttached = false
         }
@@ -504,7 +504,7 @@ internal class VlcPlayerPlatformView(
     }
 
     /// Brings [player]'s layout to the front at its first frame that is a
-    /// picture: an output's first frame can be its black clear (FORK.md 29).
+    /// picture: an output's first frame can be its black clear.
     private fun checkFirstPicture(player: MediaPlayer, texture: TextureView, watch: FirstPictureWatch) {
         if (disposed || player !== mediaPlayer || surfaces.onShow === videoLayout) {
             watch.watching = false
@@ -829,7 +829,7 @@ internal class VlcPlayerPlatformView(
     /// Copies the last buffer libVLC queued to the texture's surface.
     ///
     /// There is no window region to copy on this target: the frame belongs to
-    /// Flutter's compositor, not to a View. Reading the surface's last queued
+    /// the host's compositor rather than an Android View. Reading the surface's last queued
     /// buffer also means the copy is the decoder's output as libVLC left it -
     /// the widget's fit is not applied and nothing drawn over the video is in
     /// it, which is the better snapshot anyway.
@@ -969,9 +969,9 @@ internal class VlcPlayerPlatformView(
         }
         mediaPlayer.vlcVout.removeCallback(voutCallback)
         when (target) {
-            // Flutter has already taken the view away, and with it every
+            // The host has already detached the view, and with it every
             // layout's surface: libvlc-android's own listener has told each
-            // player still drawing (FORK.md 29). Their views go once each has
+            // player still drawing. Their views go once each has
             // stopped, below.
             is VlcRenderTarget.VideoLayout -> surfaces.dispose()
             // Detached here, on the main thread, where the views live.
@@ -1015,16 +1015,17 @@ internal class VlcPlayerPlatformView(
 
     /// Lays a copy of the frame on screen over the video, which libVLC draws
     /// into directly. False, holding nothing, when there is no frame to copy.
+    fun visibleVideoTexture(): TextureView? =
+        surfaces.onShow?.findViewById<TextureView>(org.videolan.R.id.texture_video)?.takeIf { it.isAvailable }
+
     private fun holdPicture(): Boolean {
         // A copy still over the video - held, or let go less than its delay
         // ago - is the one to keep: the view under it may already show the
         // newer media's picture at 0. Its removal, if one was coming, is off.
         if (heldPicture.reuse() != null) return true
         // The picture on show: the newest layout that has had one.
-        val layout = surfaces.onShow ?: return false
         val container = videoLayouts?.container ?: return false
-        val texture =
-            layout.findViewById<TextureView>(org.videolan.R.id.texture_video) ?: return false
+        val texture = visibleVideoTexture() ?: return false
         if (!texture.isAvailable || texture.width == 0 || texture.height == 0) return false
         // At most 1920 wide: the copy shows for seconds, and a 4K one is 33 MB.
         val scale = minOf(1f, 1920f / texture.width)
@@ -1098,7 +1099,7 @@ internal class VlcPlayerPlatformView(
                 if (mediaPlayer.isPlaying) {
                     updateState(if (percent < 100.0f) STATE_BUFFERING else STATE_PLAYING)
                 } else {
-                    // The first fill, before libVLC plays: Dart keeps the
+                    // The first fill, before libVLC plays: the host keeps the
                     // percentage while the media opens (spec 4).
                     sendSnapshot()
                 }
@@ -1155,7 +1156,7 @@ internal class VlcPlayerPlatformView(
                 // libVLC sends a new time as PositionChanged, then TimeChanged
                 // (lib/media_player.c, INPUT_EVENT_POSITION): the first is the
                 // time report that ends a hold, so the snapshot of the first
-                // move already says so, at the new picture's size (FORK.md 30).
+                // move already says so, at the new picture's size.
                 applyHold(pictureHold.onTimeChanged())
                 sendSnapshot()
             }
@@ -1186,7 +1187,7 @@ internal class VlcPlayerPlatformView(
     ///
     /// A refusal is reported as an interruption rather than swallowed: it is
     /// why the play button appeared to do nothing, and it is what tells the
-    /// Dart side to resume when the delayed grant lands after the call.
+    /// player host to resume when the delayed grant lands after the call.
     private fun requestAudioFocusToPlay(): Boolean {
         if (audioFocus.request()) {
             return true
@@ -1198,7 +1199,7 @@ internal class VlcPlayerPlatformView(
 
     /// Pauses for an interruption the viewer did not ask for.
     ///
-    /// The pause happens here rather than after a round trip to Dart because
+    /// The pause happens here rather than after a round trip to the host because
     /// audio focus has to be honoured in the instant it moves - a film that
     /// waits for an event channel talks over the first ring of a phone call.
     private fun interruptPlayback(reason: String) {
@@ -1254,10 +1255,10 @@ internal class VlcPlayerPlatformView(
 
     /// Changes how video is scaled without recreating the player.
     ///
-    /// setVideoScale is already a runtime call on MediaPlayer; only the Dart
+    /// setVideoScale is already a runtime call on MediaPlayer; only the host
     /// side forced a rebuild, by folding `fit` into the platform-view key.
     ///
-    /// A texture-backed player is fitted in Dart, by the widget that owns the
+    /// The texture-backed player is fitted by the view that owns the
     /// Texture. setVideoScale is a no-op without a VLCVideoLayout behind it, so
     /// nothing needs guarding here; the value is kept so a later attach of a
     /// view target would still honour it.
@@ -1467,7 +1468,7 @@ internal class VlcPlayerPlatformView(
         event["playbackSpeed"] = playbackSpeed.toDouble()
         event["audioDelay"] = mediaPlayer.audioDelay
         event["subtitleDelay"] = mediaPlayer.spuDelay
-        // -1 when there is none / subtitles are off; Dart normalises to null.
+        // -1 when there is no selected subtitle track.
         event["audioTrack"] = mediaPlayer.audioTrack
         event["subtitleTrack"] = mediaPlayer.spuTrack
         event["trackRevision"] = trackRevision
@@ -1476,10 +1477,10 @@ internal class VlcPlayerPlatformView(
         event["isLive"] = isLiveState(state) && duration == 0L && !isSeekable
         event["interruption"] = interruption
         putVideoShape(event)
-        // The decision, the same on every backend (FORK.md 30); the overlay
+        // The decision, the same on every backend; the overlay
         // outlives a hold by its removal's delay.
         event["pictureHeld"] = pictureHold.held
-        // A play waiting at the font start gate (FORK.md 26 and 33).
+        // A play waiting at the font start gate.
         event["startGated"] = playRequests.waiting
         surfaceWait.waitedMs?.let { event["videoSurfaceWaitMs"] = it }
         bufferingProgress?.let {
@@ -1508,7 +1509,7 @@ internal class VlcPlayerPlatformView(
      * and what the layout code expects. The rotation goes beside it rather than
      * being folded into it. A clip shot in portrait on a handset is stored as
      * landscape frames plus a 90 degree matrix, so the two have to be combined
-     * to get the shape a viewer sees, and Dart is where that happens: it is the
+     * to get the shape a viewer sees, and the host uses it as the
      * only side of this channel the project's CI runs tests on.
      *
      * Nothing is sent before the first video track exists and has a size.
@@ -1532,7 +1533,7 @@ internal class VlcPlayerPlatformView(
      * before the decoder has parsed a frame, and a read taken then caches 0x0
      * for the life of the media, although libVLC's own track info fills in a
      * moment later. Every HLS and TS source - most anime and live channels -
-     * reached Dart with no shape at all, so the host could not turn the device
+     * reached the host with no shape at all, so the host could not turn the device
      * to match it.
      *
      * So an unsized track drops the cached copy and asks again, on each

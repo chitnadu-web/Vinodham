@@ -56,6 +56,7 @@ class NativeVlcPlayer(context: Context, options: List<String> = emptyList(), fit
     private var liveWindowCountsFromJoin = false
     val state = snapshot.asStateFlow()
     val view: View get() = checkNotNull(player.getView())
+    fun videoTexture(): android.view.TextureView? = player.visibleVideoTexture()
 
     init {
         VlcFontWarmup.startIfNeeded(context.applicationContext)

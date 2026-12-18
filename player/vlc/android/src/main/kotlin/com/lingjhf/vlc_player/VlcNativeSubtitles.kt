@@ -10,7 +10,7 @@ import org.videolan.libvlc.MediaPlayer
 /// the same library as the crop (VlcNativeGeometry). Without it, a changed
 /// look waits for the next player.
 internal object VlcNativeSubtitles {
-    /// The look - see VlcSubtitleLook in the Dart package. [raise] is a share
+    /// Subtitle appearance. [raise] is a share
     /// of the picture's height; [apply] takes it in libVLC's pixels.
     data class Look(
         val textScale: Int,

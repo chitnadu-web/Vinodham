@@ -12,20 +12,18 @@ import org.videolan.libvlc.util.VLCVideoLayout
  * Everything else about a player - audio focus, the becoming-noisy receiver,
  * event emission, track selection - is the same whichever way the frames reach
  * the screen, so the choice is a value the player is handed rather than a
- * second player class. Mirrors `VlcRenderTarget` in the Darwin plugins.
+ * second player class.
  */
 internal sealed interface VlcRenderTarget {
     /**
      * [VLCVideoLayout]s inside a platform view, one for each player.
      *
-     * libVLC decodes into a layout's TextureView and Flutter then composites
-     * the platform view as a texture of its own: two full-frame compositions
-     * per frame, a frame of latency, and the platform view's input and focus
-     * plumbing.
+     * libVLC decodes into each layout's TextureView. The Android view hierarchy
+     * handles composition, input and focus.
      *
      * A player's video output can keep its surface until the player's stop
      * has returned, and a second output can't share it meanwhile, so every
-     * player gets a layout of its own (FORK.md 29). [container] stacks them,
+     * player gets a layout of its own. [container] stacks them,
      * with the held picture over them.
      */
     class VideoLayout(private val context: Context) : VlcRenderTarget {
@@ -45,11 +43,10 @@ internal sealed interface VlcRenderTarget {
     }
 
     /**
-     * A Flutter-owned surface, drawn as an ordinary `Texture` widget.
+     * A surface supplied by the player host.
      *
-     * The decoder writes straight into Flutter's buffer queue, so the video is
-     * composited once, with everything else in the frame, and the widget tree
-     * owns fit and clipping. Subtitles are blended into the video by libVLC
+     * The decoder writes into the host's buffer queue. The host fits and clips
+     * the resulting frames. Subtitles are blended into the video by libVLC
      * because there is no second surface to put them on.
      */
     class Texture(val producer: VlcSurfaceProducer) : VlcRenderTarget
