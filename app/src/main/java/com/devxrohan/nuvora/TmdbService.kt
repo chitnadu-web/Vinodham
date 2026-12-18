@@ -3,6 +3,7 @@ package com.devxrohan.nuvora
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
@@ -15,25 +16,6 @@ import java.io.IOException
 import java.time.LocalDate
 import java.time.format.DateTimeParseException
 import java.util.concurrent.TimeUnit
-
-internal data class TmdbTitle(
-    val id: Int,
-    val kind: String,
-    val title: String,
-    val poster: String?,
-    val backdrop: String?,
-    val year: String,
-    val overview: String,
-    val imdbId: String? = null,
-    val anilist: Boolean = false,
-    val mappedTmdbId: Int? = null,
-    val malId: Int? = null,
-    val searchContentType: String? = null,
-    val rating: Double? = null,
-) {
-    val key get() = if (anilist) "anilist:$id" else "$kind:$id"
-    val playbackTmdbId get() = if (anilist) mappedTmdbId else id
-}
 
 internal fun TmdbTitle.toMediaItem() = MediaItem(
     title = title,
@@ -107,7 +89,7 @@ private val searchLanguages = mapOf(
 )
 
 internal fun hasTmdbCatalog(apiKey: String): Boolean =
-    apiKey.isNotBlank() || BuildConfig.TMDB_BACKUP_API_KEY.isNotBlank() || BuildConfig.TMDB_FALLBACK_URL.isNotBlank()
+    apiKey.isNotBlank() || BuildConfig.TMDB_FALLBACK_URL.isNotBlank()
 
 internal class TmdbService(
     context: android.content.Context,
@@ -165,6 +147,12 @@ internal class TmdbService(
     private data class ImdbLookup(val key: String, val imdb: String, val kind: String)
     private val imdbMappings = LruCache<ImdbLookup, Int>(100)
 
+    suspend fun imdbRating(item: MediaItem): Double? {
+        return try { withTimeoutOrNull(4_000) { addons.imdbRating(item) } }
+        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) { null }
+    }
+
     suspend fun resolveNuvioTitle(title: TmdbTitle, apiKey: String): TmdbTitle? {
         if (title.playbackTmdbId != null) return title
         val imdb = title.imdbId?.trim()?.takeIf { it.matches(Regex("tt[0-9]+")) } ?: return null
@@ -186,7 +174,17 @@ internal class TmdbService(
             ?.also { imdbMappings.put(lookup, it) }
     }
 
-    suspend fun providerBackdrop(item: MediaItem, apiKey: String, language: String): String? {
+    suspend fun providerBackdrop(item: MediaItem, apiKey: String, language: String): String? =
+        providerCatalogArtwork(item, apiKey, language, poster = false)
+
+    private val posterLookupSlots = Semaphore(3)
+
+    suspend fun providerPoster(item: MediaItem, apiKey: String): String? =
+        posterLookupSlots.withPermit {
+            withTimeoutOrNull(4_000) { providerCatalogArtwork(item, apiKey, "en-US", poster = true) }
+        }
+
+    private suspend fun providerCatalogArtwork(item: MediaItem, apiKey: String, language: String, poster: Boolean): String? {
         if (!hasTmdbCatalog(apiKey) || item.title.isBlank()) return null
         val kind = when (item.kind) {
             MediaKind.movie -> "movie"
@@ -199,13 +197,22 @@ internal class TmdbService(
             ?.let { tmdbIdForImdb(it, kind, apiKey) }
         if (id != null) {
             val title = TmdbTitle(id, kind, item.title, null, null, "", item.year?.toString().orEmpty())
-            return cachedDetails(title, apiKey, language)?.title?.backdrop
-                ?: get("$kind/$id", apiKey, language).text("backdrop_path")
+            val cached = cachedDetails(title, apiKey, language)?.title
+            return (if (poster) cached?.poster else cached?.backdrop)
+                ?: get("$kind/$id", apiKey, language).text(if (poster) "poster_path" else "backdrop_path")
         }
-        val query = metadataTitleWords(item.title).joinToString(" ")
-        if (query.isBlank()) return null
-        val candidates = get("search/$kind", apiKey, language, query).objects("results").mapNotNull { toTitle(it, kind) }
-        return selectMetadataMatch(item.title, item.year, candidates)?.backdrop
+        val query = if (poster) item.title.trim() else metadataTitleWords(item.title).joinToString(" ")
+        if (query.isBlank() || poster && item.year == null) return null
+        val results = get("search/$kind", apiKey, language, query).objects("results")
+        if (!poster) return selectMetadataMatch(item.title, item.year, results.mapNotNull { toTitle(it, kind) })?.backdrop
+        val expected = foldForSearch(item.title)
+        val originalTitleKey = if (kind == "movie") "original_title" else "original_name"
+        return results.mapNotNull { row ->
+            val candidate = toTitle(row, kind) ?: return@mapNotNull null
+            val exactTitle = foldForSearch(candidate.title) == expected ||
+                row.text(originalTitleKey)?.let(::foldForSearch) == expected
+            candidate.takeIf { exactTitle && it.year.toIntOrNull() == item.year }
+        }.distinctBy(TmdbTitle::key).singleOrNull()?.poster
     }
 
     suspend fun resolveProviderIdentity(item: MediaItem, apiKey: String, language: String): MediaItem {
@@ -235,6 +242,52 @@ internal class TmdbService(
             null
         }
         return item.copy(tmdbId = resolved, imdbId = resolvedImdb ?: item.imdbId)
+    }
+
+    suspend fun playbackAdvisoryMetadata(item: MediaItem, language: String, apiKey: String): Pair<String?, String?> {
+        val imdb = item.imdbId
+        val rating = item.contentRating
+        val known = item.toTmdbTitle()
+        val cached = known?.let { cachedDetails(it, apiKey, language) }
+        val knownImdb = imdb ?: cached?.title?.imdbId
+        val knownRating = rating ?: cached?.certification
+        if (!hasTmdbCatalog(apiKey) || (knownImdb != null && knownRating != null)) return knownImdb to knownRating
+
+        val kind = when (item.kind) {
+            MediaKind.movie -> "movie"
+            MediaKind.series, MediaKind.anime -> "tv"
+            else -> return knownImdb to knownRating
+        }
+        val id = known?.playbackTmdbId ?: if (knownImdb != null) {
+            tmdbIdForImdb(knownImdb, kind, apiKey)
+        } else {
+            val title = item.title.substringBeforeLast(" · ")
+            val words = metadataTitleWords(title)
+            val candidates = if (words.isEmpty()) emptyList() else
+                get("search/$kind", apiKey, language, words.joinToString(" ")).objects("results")
+            val englishName = if (kind == "movie") "original_title" else "original_name"
+            candidates.mapNotNull { row ->
+                val candidate = toTitle(row, kind) ?: return@mapNotNull null
+                candidate.takeIf {
+                    val names = listOfNotNull(it.title, row.text(englishName))
+                    names.any { name -> metadataTitleWords(name) == words } &&
+                        (item.year == null || it.year.toIntOrNull() == item.year)
+                }
+            }.distinctBy(TmdbTitle::id).singleOrNull()?.id
+        } ?: return knownImdb to knownRating
+
+        val movie = kind == "movie"
+        val path = if (movie) "release_dates" else "content_ratings"
+        val data = get("$kind/$id", apiKey, language, extra = mapOf("append_to_response" to "external_ids,$path"))
+        val country = language.substringAfter('-', "").uppercase(java.util.Locale.ROOT)
+        val regions = data.optJSONObject(path)?.objects("results").orEmpty()
+        val certification = sequenceOf(country, "US").distinct().filter(String::isNotEmpty).firstNotNullOfOrNull { region ->
+            val entry = regions.firstOrNull { it.text("iso_3166_1") == region }
+            if (movie) entry?.objects("release_dates")?.firstNotNullOfOrNull { it.text("certification") }
+            else entry?.text("rating")
+        }
+        val foundImdb = data.text("imdb_id") ?: data.optJSONObject("external_ids")?.text("imdb_id")
+        return (knownImdb ?: foundImdb) to (knownRating ?: certification)
     }
 
     fun cachedTitleSuggestions(query: String, apiKey: String): List<String>? =
@@ -283,10 +336,7 @@ internal class TmdbService(
         val direct = "https://api.themoviedb.org/3".toHttpUrl()
         val keys = buildList {
             successfulSuggestionKeys.get(apiKey)?.let(::add)
-            addAll(BuildConfig.TMDB_SUGGESTION_API_KEYS.split(','))
             add(apiKey)
-            add(BuildConfig.TMDB_API_KEY)
-            add(BuildConfig.TMDB_BACKUP_API_KEY)
         }.filter(String::isNotBlank).distinct()
         for (key in keys) {
             try {
@@ -387,6 +437,13 @@ internal class TmdbService(
 
     private val detailSnapshots = LruCache<Triple<String, String, String>, TmdbDetails>(48)
 
+    suspend fun catalogImdbId(title: TmdbTitle, apiKey: String, language: String): String? {
+        title.imdbId?.let { return it }
+        val id = title.playbackTmdbId ?: return null
+        if (!hasTmdbCatalog(apiKey)) return null
+        return get("${title.kind}/$id/external_ids", apiKey, language).text("imdb_id")
+    }
+
     fun cachedDetails(title: TmdbTitle, apiKey: String, language: String): TmdbDetails? =
         detailSnapshots.get(Triple(title.key, apiKey, language))
 
@@ -468,13 +525,36 @@ internal class TmdbService(
         TmdbSeason(number, row.text("name") ?: "Season $number")
     }.distinctBy(TmdbSeason::number).sortedBy(TmdbSeason::number)
 
+    private data class EpisodeKey(val titleId: Int, val season: Int, val apiKey: String, val language: String)
+    private data class EpisodeResponse(val until: Long, val episodes: List<TmdbEpisode>)
+    private val episodeRequests = RequestCoalescer<EpisodeKey, List<TmdbEpisode>>()
+    private val seasonEpisodes = object : LruCache<EpisodeKey, EpisodeResponse>(8_000) {
+        override fun sizeOf(key: EpisodeKey, value: EpisodeResponse): Int = value.episodes.size.coerceAtLeast(100)
+    }
+
+    fun cachedEpisodes(title: TmdbTitle, season: Int, apiKey: String, language: String): List<TmdbEpisode>? =
+        seasonEpisodes.get(EpisodeKey(title.id, season, apiKey, language))
+            ?.takeIf { android.os.SystemClock.elapsedRealtime() < it.until }?.episodes
+
     suspend fun episodes(title: TmdbTitle, season: Int, apiKey: String, language: String): List<TmdbEpisode> =
-        get("tv/${title.id}/season/$season", apiKey, language).objects("episodes").mapNotNull { row ->
-            if (row.number("season_number")?.let { it != season } == true) return@mapNotNull null
-            val number = row.number("episode_number") ?: return@mapNotNull null
-            TmdbEpisode(number, row.text("name") ?: "Episode $number", row.text("overview"),
-                row.text("still_path"), row.text("air_date"), row.number("runtime"))
-        }.distinctBy(TmdbEpisode::number).sortedBy(TmdbEpisode::number)
+        episodeRequests.await(EpisodeKey(title.id, season, apiKey, language)) {
+            cachedEpisodes(title, season, apiKey, language) ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                val rows = get("tv/${title.id}/season/$season", apiKey, language).optJSONArray("episodes")
+                val episodes = buildList {
+                    for (index in 0 until (rows?.length() ?: 0)) {
+                        if (index % 128 == 0) coroutineContext.ensureActive()
+                        val row = rows?.optJSONObject(index) ?: continue
+                        if (row.number("season_number")?.let { it != season } == true) continue
+                        val number = row.number("episode_number") ?: continue
+                        add(TmdbEpisode(number, row.text("name") ?: "Episode $number", row.text("overview"),
+                            row.text("still_path"), row.text("air_date"), row.number("runtime")))
+                    }
+                }.distinctBy(TmdbEpisode::number).sortedBy(TmdbEpisode::number)
+                seasonEpisodes.put(EpisodeKey(title.id, season, apiKey, language),
+                    EpisodeResponse(android.os.SystemClock.elapsedRealtime() + 120_000L, episodes))
+                episodes
+            }
+        }
 
     private suspend fun get(
         path: String,
@@ -491,7 +571,7 @@ internal class TmdbService(
                 if (query.isNotBlank()) addQueryParameter("query", query)
                 extra.forEach { (name, value) -> addQueryParameter(name, value) }
             }
-        val keys = listOf(apiKey, BuildConfig.TMDB_BACKUP_API_KEY).filter(String::isNotBlank).distinct()
+        val keys = listOf(apiKey).filter(String::isNotBlank)
         val keyed = keys.map { key ->
             requestUrl("https://api.themoviedb.org/3").addQueryParameter("api_key", key).build()
         }
@@ -504,7 +584,7 @@ internal class TmdbService(
                 response.body.string()
             }
 
-        return JSONObject(catalogRequests.await(key) {
+        val json = catalogRequests.await(key) {
             catalogResponses.get(key)?.takeIf { android.os.SystemClock.elapsedRealtime() < it.until }?.json
                 ?: run {
                     var json: String? = null
@@ -528,7 +608,8 @@ internal class TmdbService(
                         if (it.length <= 300_000) catalogResponses.put(key, CatalogResponse(android.os.SystemClock.elapsedRealtime() + 120_000, it))
                     }
                 }
-        })
+        }
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { JSONObject(json) }
     }
 
     fun artworkCacheBytes(): Int = images.size() + runCatching { diskArtwork.size().toInt() }.getOrDefault(0)
@@ -616,29 +697,49 @@ internal class TmdbService(
                 val limit = if (maxDimension == 160) 2L * 1024 * 1024 else 5L * 1024 * 1024
                 if (input.request(limit + 1)) return@read null
                 val bytes = input.readByteArray()
+                val mime = response.body.contentType()?.toString()
+                val lead = String(bytes, 0, minOf(bytes.size, 1024), Charsets.UTF_8).trimStart('\uFEFF').trimStart()
+                if (mime?.startsWith("image/svg+xml") == true ||
+                    (lead.startsWith("<svg") || lead.startsWith("<?xml") && "<svg" in lead)) {
+                    return@read runCatching {
+                        val svg = com.caverock.androidsvg.SVG.getFromInputStream(bytes.inputStream())
+                        val bounds = svg.documentViewBox
+                        val width = svg.documentWidth.takeIf { it.isFinite() && it > 0f }
+                            ?: bounds?.width()?.takeIf { it > 0f } ?: 150f
+                        val height = svg.documentHeight.takeIf { it.isFinite() && it > 0f }
+                            ?: bounds?.height()?.takeIf { it > 0f } ?: 225f
+                        val scale = maxDimension.toFloat() / maxOf(width, height)
+                        val w = (width * scale).toInt().coerceAtLeast(1)
+                        val h = (height * scale).toInt().coerceAtLeast(1)
+                        if (bounds == null) svg.setDocumentViewBox(0f, 0f, width, height)
+                        Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
+                            val canvas = android.graphics.Canvas(it)
+                            canvas.scale(w / width, h / height)
+                            svg.renderToCanvas(canvas, android.graphics.RectF(0f, 0f, width, height))
+                        }
+                    }.getOrNull()
+                }
                 val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-                if (options.outWidth <= 0 || options.outHeight <= 0) return@read null
-                options.inJustDecodeBounds = false
-                options.inSampleSize = artworkSampleSize(options.outWidth, options.outHeight, target, maxDimension)
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+                if (options.outWidth > 0 && options.outHeight > 0) {
+                    options.inJustDecodeBounds = false
+                    options.inSampleSize = artworkSampleSize(options.outWidth, options.outHeight, target, maxDimension)
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.let { return@read it }
+                }
+                if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.P) return@read null
+                runCatching {
+                    val source = android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes))
+                    android.graphics.ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                        decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                        decoder.setTargetSampleSize(artworkSampleSize(info.size.width, info.size.height, target, maxDimension))
+                    }
+                }.getOrNull()
             }
         }
 
-    private fun toTitle(json: JSONObject, kind: String): TmdbTitle? {
-        if (kind !in setOf("movie", "tv") || json.optBoolean("adult")) return null
-        val id = json.optInt("id")
-        val title = json.optString(if (kind == "movie") "title" else "name")
-        if (id <= 0 || title.isBlank()) return null
-        fun image(name: String) = json.optString(name).takeIf { it.startsWith("/") }
-        return TmdbTitle(id, kind, title, image("poster_path"), image("backdrop_path"),
-            json.optString(if (kind == "movie") "release_date" else "first_air_date").take(4),
-            json.optString("overview"), searchContentType = json.optJSONArray("genre_ids")?.let { ids ->
-                if ((0 until ids.length()).any { ids.optInt(it) == 99 }) "documentary" else null
-            }, rating = json.optDouble("vote_average").takeIf { it > 0.0 })
-    }
+    private fun toTitle(json: JSONObject, kind: String): TmdbTitle? = parseTmdbTitle(json, kind)
 }
 
 
 internal fun TmdbTitle.heroSlide(logo: String? = null, genres: List<String> = emptyList()) =
-    CatalogHeroSlide(title, backdrop ?: poster, listOfNotNull(year.takeIf(String::isNotBlank)) + genres, logo)
+    CatalogHeroSlide(title, backdrop ?: poster, mediaPresentationLabels(toMediaItem().copy(score = rating, tags = genres)), logo)
