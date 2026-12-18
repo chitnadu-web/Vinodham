@@ -25,8 +25,8 @@ internal data class DebridAccount(val provider: DebridProvider, val username: St
 private data class DebridCredentials(val account: DebridAccount, val key: String)
 internal data class DebridFile(val file: TorrentMediaFile, val remoteId: Int? = null, val link: String? = null)
 
-internal class DebridService(private val secure: TrackerTokenStore) {
-    private val client = AppNetwork.builder().followRedirects(false).followSslRedirects(false)
+internal class DebridService(private val readAccount: () -> String?, private val writeAccount: (String?) -> Unit) {
+    private val client = NetworkResolver.builder().followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).callTimeout(5, TimeUnit.SECONDS).build()
     private val changes = Mutex()
     private val resolving = Mutex()
@@ -38,20 +38,30 @@ internal class DebridService(private val secure: TrackerTokenStore) {
         val key = apiKey.trim()
         if (key.length !in 8..512 || key.any { it !in '!'..'~' }) throw IOException("Enter a valid API key")
         val credentials = DebridCredentials(DebridAccount(provider, provider.label), key)
-        val response = api(credentials, if (provider == DebridProvider.Real) "/user" else "/v4/user")
-            ?: throw IOException("Account verification failed")
-        val user = if (provider == DebridProvider.Real) response else response.optJSONObject("user")
-        val name = user?.text("username")?.take(80) ?: throw IOException("The service could not verify this account")
+        val name = verifiedUsername(credentials)
         val verified = credentials.copy(account = DebridAccount(provider, name))
         withContext(Dispatchers.IO) {
-            secure.write("debrid_account", JSONObject().put("provider", provider.name).put("name", name).put("key", key).toString())
+            writeAccount(JSONObject().put("provider", provider.name).put("name", name).put("key", key).toString())
         }
         stored.value = verified
         summary.value = verified.account
     }
 
+    suspend fun verify() {
+        val session = stored.value ?: throw IOException("Connect a debrid account first.")
+        verifiedUsername(session)
+    }
+
+    private suspend fun verifiedUsername(credentials: DebridCredentials): String {
+        val real = credentials.account.provider == DebridProvider.Real
+        val response = api(credentials, if (real) "/user" else "/v4/user")
+            ?: throw IOException("Account verification failed.")
+        val user = if (real) response else response.optJSONObject("user")
+        return user?.debridText("username")?.take(80) ?: throw IOException("The service could not verify this account.")
+    }
+
     suspend fun disconnect() = changes.withLock {
-        withContext(Dispatchers.IO) { secure.write("debrid_account", null) }
+        withContext(Dispatchers.IO) { writeAccount(null) }
         stored.value = null
         summary.value = null
     }
@@ -74,23 +84,23 @@ internal class DebridService(private val secure: TrackerTokenStore) {
     private suspend fun resolveReal(
         session: DebridCredentials, magnet: String, selection: TorrentSelection, season: Int?, episode: Int?,
     ): String? {
-        val id = api(session, "/torrents/addMagnet", form("magnet", magnet))?.text("id")
+        val id = api(session, "/torrents/addMagnet", form("magnet", magnet))?.debridText("id")
             ?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,64}")) } ?: return null
         var selectedFile = false
         repeat(6) {
             val info = api(session, "/torrents/info/$id") ?: return null
             if (normalizeTorrentInfoHash(info.optString("hash")) != selection.infoHash) return null
-            when (info.text("status")) {
+            when (info.debridText("status")) {
                 "magnet_error", "error", "virus", "dead" -> return null
                 "downloaded" -> if (selectedFile) {
                     val hosted = safeDebridUrl(info.optJSONArray("links")?.takeIf { it.length() == 1 }?.optString(0))
                         ?: return null
-                    return api(session, "/unrestrict/link", form("link", hosted))?.text("download")
+                    return api(session, "/unrestrict/link", form("link", hosted))?.debridText("download")
                 }
                 "waiting_files_selection" -> if (!selectedFile) {
-                    val files = info.objects("files").mapIndexedNotNull { index, row ->
+                    val files = info.debridObjects("files").mapIndexedNotNull { index, row ->
                         val remoteId = row.optInt("id", -1).takeIf { it > 0 } ?: return@mapIndexedNotNull null
-                        val name = row.text("path")?.substringAfterLast('/') ?: return@mapIndexedNotNull null
+                        val name = row.debridText("path")?.substringAfterLast('/') ?: return@mapIndexedNotNull null
                         DebridFile(TorrentMediaFile(index, name, row.optLong("bytes", 0)), remoteId = remoteId)
                     }
                     val choice = chooseDebridFile(files, selection.fileIndex, season, episode)?.remoteId ?: return null
@@ -107,12 +117,12 @@ internal class DebridService(private val secure: TrackerTokenStore) {
         session: DebridCredentials, magnet: String, selection: TorrentSelection, season: Int?, episode: Int?,
     ): String? {
         val upload = api(session, "/v4/magnet/upload", form("magnets[]", magnet))
-            ?.objects("magnets")?.singleOrNull() ?: return null
+            ?.debridObjects("magnets")?.singleOrNull() ?: return null
         if (normalizeTorrentInfoHash(upload.optString("hash")) != selection.infoHash) return null
         val id = upload.optLong("id").takeIf { it > 0 } ?: return null
         repeat(6) {
             val response = api(session, "/v4.1/magnet/status", form("id", id.toString())) ?: return null
-            val status = response.objects("magnets").firstOrNull { it.optLong("id") == id }
+            val status = response.debridObjects("magnets").firstOrNull { it.optLong("id") == id }
                 ?: response.optJSONObject("magnets")?.takeIf { it.optLong("id") == id } ?: return null
             val code = status.optInt("statusCode", -1)
             if (code >= 5) return null
@@ -122,7 +132,7 @@ internal class DebridService(private val secure: TrackerTokenStore) {
                 if (selection.fileIndex != null && (selection.fileIndex != 0 || files.size != 1)) return null
                 val choice = chooseDebridFile(files, null, season, episode)?.link ?: return null
                 val hosted = safeDebridUrl(choice) ?: return null
-                return api(session, "/v4/link/unlock", form("link", hosted))?.text("link")
+                return api(session, "/v4/link/unlock", form("link", hosted))?.debridText("link")
             }
             delay(1_350)
         }
@@ -143,15 +153,15 @@ internal class DebridService(private val secure: TrackerTokenStore) {
             if (source.buffer.size > 1_048_576L) return@read null
             val payload = runCatching { JSONObject(source.readUtf8()) }.getOrNull() ?: return@read null
             if (session.account.provider == DebridProvider.Real) payload
-            else payload.takeIf { it.text("status") == "success" }?.optJSONObject("data")
+            else payload.takeIf { it.debridText("status") == "success" }?.optJSONObject("data")
         }
     }
 
     private fun load(): DebridCredentials? = runCatching {
-        val json = secure.read("debrid_account")?.let(::JSONObject) ?: return null
+        val json = readAccount()?.let(::JSONObject) ?: return null
         val provider = DebridProvider.valueOf(json.getString("provider"))
-        val key = json.text("key") ?: return null
-        DebridCredentials(DebridAccount(provider, json.text("name") ?: provider.label), key)
+        val key = json.debridText("key") ?: return null
+        DebridCredentials(DebridAccount(provider, json.debridText("name") ?: provider.label), key)
     }.getOrNull()
 }
 
@@ -172,8 +182,8 @@ internal fun allDebridFiles(tree: JSONArray?): List<DebridFile> = buildList {
             val branch = node.optJSONArray("e")
             if (branch != null) walk(branch, depth + 1)
             else {
-                val name = node.text("n") ?: continue
-                val url = node.text("l") ?: continue
+                val name = node.debridText("n") ?: continue
+                val url = node.debridText("l") ?: continue
                 add(DebridFile(TorrentMediaFile(size, name, node.optLong("s", 0)), link = url))
             }
         }
@@ -190,3 +200,7 @@ internal fun chooseDebridFile(files: List<DebridFile>, index: Int?, season: Int?
     }
     return videos.maxByOrNull { it.file.sizeBytes ?: 0 }
 }
+
+private fun JSONObject.debridText(key: String): String? = optString(key).takeIf { !isNull(key) && it.isNotBlank() }
+private fun JSONObject.debridObjects(key: String): List<JSONObject> =
+    optJSONArray(key)?.let { rows -> (0 until rows.length()).mapNotNull(rows::optJSONObject) }.orEmpty()
