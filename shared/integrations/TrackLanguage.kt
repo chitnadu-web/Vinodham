@@ -174,7 +174,7 @@ internal fun trackLanguageName(tag: String?): String? = languagesByCode[language
 
 private val sourceQualitySuffix = Regex("""\s+\d{3,4}p(?:\b.*)?$""", RegexOption.IGNORE_CASE)
 
-internal fun StreamResult.hasAdvertisedAudioLanguages(): Boolean {
+internal fun hasAdvertisedAudioLanguages(source: String): Boolean {
     val names = source.substringAfter(" - ", source).replace(sourceQualitySuffix, "")
     if (',' !in names && '/' !in names) return false
     return names.split(',', '/').mapNotNull { part ->
