@@ -7,7 +7,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
@@ -16,19 +15,19 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 internal data class NuvioScraper(val id: String, val name: String, val filename: String, val version: String,
-                                 val enabled: Boolean, val android: Boolean, val supportedTypes: Set<String>, val hasSettings: Boolean)
+                                 val enabled: Boolean, val android: Boolean, val supportedTypes: Set<String>, val hasSettings: Boolean,
+                                 val iconUrl: String? = null)
 
 internal data class NuvioManifest(val url: String, val json: JSONObject, val disabled: Set<String>, val enabled: Set<String> = emptySet()) {
     val name get() = json.optString("name")
     val scrapers get() = json.objects("scrapers").mapNotNull { row ->
         val id = row.text("id") ?: return@mapNotNull null
         val filename = row.text("filename") ?: return@mapNotNull null
-        val allowed = row.strings("supportedPlatforms")
-        val denied = row.strings("disabledPlatforms")
-        val compatible = (allowed.isEmpty() || "android" in allowed) && "android" !in denied
+        val compatible = row.supportsNuvioPlatform("android")
         NuvioScraper(id, row.optString("name", id), filename, row.optString("version", "0.0.0"),
             id in enabled || (row.optBoolean("enabled", true) && id !in disabled), compatible,
-            row.strings("supportedTypes").ifEmpty { setOf("movie", "tv") }, row.optBoolean("hasSettings"))
+            row.strings("supportedTypes").ifEmpty { setOf("movie", "tv") }, row.optBoolean("hasSettings"),
+            row.text("icon") ?: row.text("logo") ?: row.text("iconUrl") ?: json.text("logo") ?: json.text("icon"))
     }
     fun encoded() = JSONObject().put("url", url).put("manifest", json).put("disabled", JSONArray(disabled)).put("enabled", JSONArray(enabled))
 }
@@ -76,7 +75,12 @@ internal class NuvioRepository(context: Context) {
         return state.value.mapNotNull { repo ->
             if (automatic && !autoBackoff.ready(repo.url)) return@mapNotNull null
             try {
-                refresh(repo.url).also { if (automatic) autoBackoff.result(repo.url, true) }
+                refresh(repo.url).also { report ->
+                    if (automatic) {
+                        autoBackoff.result(repo.url, true)
+                        if (report != null) android.util.Log.d("NuvoraScraper", "Auto-update checked ${report.repo.scrapers.size} scrapers, ${report.count} changes")
+                    }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -88,7 +92,7 @@ internal class NuvioRepository(context: Context) {
     }
 
     suspend fun refresh(url: String): NuvioRefresh? = refreshes.withLock {
-        val json = fetchManifest(manifestUrl(url))
+        val json = fetchManifest(manifestUrl(url), revalidate = true)
         val report = commands.withLock update@ {
             val previous = state.value.firstOrNull { it.url == url } ?: return@update null
             val next = previous.copy(json = json)
@@ -115,8 +119,8 @@ internal class NuvioRepository(context: Context) {
         report
     }
 
-    private suspend fun fetchManifest(address: HttpUrl): JSONObject {
-        val json = JSONObject(load(address, 1024 * 1024))
+    private suspend fun fetchManifest(address: HttpUrl, revalidate: Boolean = false): JSONObject {
+        val json = parseNuvioManifest(load(address, 1024 * 1024, revalidate), address)
         require(json.text("name") != null && json.text("version") != null &&
             NuvioManifest(address.toString(), json, emptySet()).scrapers.isNotEmpty()) {
             "Not a valid Nuvio plugin manifest"
@@ -147,34 +151,39 @@ internal class NuvioRepository(context: Context) {
         settings.saveOptions(repo.url, scraper.id, values)
     }
 
+    private val scriptRequests = RequestCoalescer<NuvioCodeKey, String>()
+
+    fun sourceUsage(id: String): Int = preferences.getInt("played:$id", 0)
+    fun recordSourceUse(id: String) {
+        preferences.edit().putInt("played:$id", (sourceUsage(id) + 1).coerceAtMost(10_000)).apply()
+    }
+
     suspend fun code(repo: NuvioManifest, scraper: NuvioScraper): String {
         val manifest = manifestUrl(repo.url)
-        val path = scraper.filename
-        val address = if (path.contains("://")) path.toHttpUrlOrNull() else {
-            val base = manifest.newBuilder().removePathSegment(manifest.pathSize - 1)
-            for (part in path.split('/').filter(String::isNotEmpty)) base.addPathSegment(part)
-            base.build()
-        }
+        val address = manifest.resolve(scraper.filename)
         require(address != null && address.isHttps && address.username.isEmpty() && address.password.isEmpty()) {
             "Invalid plugin script URL"
         }
         val key = NuvioCodeKey(repo.url, scraper.id, address.toString(), scraper.version)
-        return scripts.read(key) ?: load(address, NuvioScriptLimit).also { scripts.write(key, it) }
+        return scripts.read(key) ?: scriptRequests.await(key) {
+            scripts.read(key) ?: load(address, NuvioScriptLimit).also { scripts.write(key, it) }
+        }
     }
 
-    private fun manifestUrl(input: String): HttpUrl {
-        val url = input.trim().toHttpUrlOrNull()
-            ?.takeIf { it.isHttps && it.username.isEmpty() && it.password.isEmpty() } ?: throw IOException("Enter a valid HTTPS manifest URL")
-        return if (url.pathSegments.lastOrNull()?.endsWith(".json") == true) url else url.newBuilder().addPathSegment("manifest.json").build()
-    }
+    private fun manifestUrl(input: String): HttpUrl = nuvioManifestAddress(input)
+        ?: throw IOException("Enter a valid HTTPS manifest URL")
 
-    private suspend fun load(url: HttpUrl, limit: Int): String =
-        client.read(Request.Builder().url(url).build()) { reply ->
+    private suspend fun load(url: HttpUrl, limit: Int, revalidate: Boolean = false): String {
+        val request = Request.Builder().url(url).apply {
+            if (revalidate) cacheControl(okhttp3.CacheControl.Builder().noCache().build())
+        }.build()
+        return client.read(request) { reply ->
             if (!reply.isSuccessful) throw IOException("${url.host} returned HTTP ${reply.code}")
             val source = reply.body.source()
             if (source.request(limit.toLong() + 1)) throw IOException("Plugin response is too large")
             source.readUtf8()
         }
+    }
 
     private fun read(): List<NuvioManifest> = runCatching {
         val raw = JSONArray(preferences.getString("repositories", "[]"))

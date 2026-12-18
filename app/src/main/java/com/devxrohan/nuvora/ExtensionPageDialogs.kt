@@ -17,7 +17,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -108,13 +107,13 @@ internal fun ExtensionPagePrompt(dialogs: ExtensionPageDialogs) {
                 }
             },
             confirmButton = {
-                TextButton(onClick = accept,
-                    modifier = (if (prompt.default == null) Modifier.focusRequester(initial) else Modifier).tvFocusHighlight()) {
+                DialogActionButton(onClick = accept,
+                    modifier = (if (prompt.default == null) Modifier.focusRequester(initial) else Modifier)) {
                     Text(appStringResource(R.string.ui_ok))
                 }
             },
             dismissButton = if (prompt.canCancel) {
-                { TextButton(onClick = reject, modifier = Modifier.tvFocusHighlight()) { Text(appStringResource(R.string.nuvora_cancel)) } }
+                { DialogActionButton(onClick = reject) { Text(appStringResource(R.string.nuvora_cancel)) } }
             } else null,
         )
     }
