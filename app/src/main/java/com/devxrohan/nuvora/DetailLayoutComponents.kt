@@ -18,6 +18,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.*
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -114,17 +116,30 @@ internal fun DetailPlayButton(resume: HistoryItem? = null, modifier: Modifier = 
 @Composable
 internal fun DetailEpisodeRow(
     title: String, still: String?, runtime: Int?, artwork: TmdbService,
-    play: (() -> Unit)?, watchHistory: HistoryItem? = null, end: @Composable () -> Unit = {},
+    play: (() -> Unit)?, watchHistory: HistoryItem? = null, focusKey: String? = null,
+    headers: Map<String, String> = emptyMap(), end: @Composable () -> Unit = {},
 ) {
     val remote = usesTelevisionLayout()
     val shape = MaterialTheme.shapes.large
     val label = appStringResource(R.string.app_text_play_episode)
     val progress = watchHistory?.progress?.toFloat()?.coerceIn(0f, 1f) ?: 0f
     val timeLeft = watchHistory?.takeIf { it.position in 1L until it.duration }?.let(::watchTimeLeftLabel)
+    val navigation = LocalTelevisionDetailFocus.current
+    val episodeFocus = remember { FocusRequester() }
+    val restore = remote && play != null && focusKey != null && navigation?.restoreEpisode == focusKey
+    LaunchedEffect(restore) {
+        if (restore) {
+            withFrameNanos { }
+            if (episodeFocus.requestFocus()) navigation.restoreEpisode = null
+        }
+    }
     val card = if (remote && play != null) {
-        Modifier.clip(shape).tvFocusHighlight(shape).clickable(
+        Modifier.clip(shape).focusRequester(episodeFocus).tvFocusHighlight(shape).clickable(
             interactionSource = null, indication = null, onClickLabel = label,
-            role = androidx.compose.ui.semantics.Role.Button, onClick = play,
+            role = androidx.compose.ui.semantics.Role.Button, onClick = {
+                focusKey?.let { navigation?.rememberEpisode?.invoke(it) }
+                play()
+            },
         )
     } else Modifier
     Surface(Modifier.fillMaxWidth().then(card), shape = shape, color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -137,7 +152,7 @@ internal fun DetailEpisodeRow(
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Box(Modifier.width(if (remote) 150.dp else 84.dp).aspectRatio(BackdropAspectRatio).clip(RoundedCornerShape(8.dp)),
                     contentAlignment = androidx.compose.ui.Alignment.Center) {
-                    TmdbArtwork(still, true, artwork, Modifier.matchParentSize(), shimmer = true)
+                    TmdbArtwork(still, true, artwork, Modifier.matchParentSize(), shimmer = true, headers = headers)
                     if (play != null) Surface(shape = androidx.compose.foundation.shape.CircleShape,
                         color = androidx.compose.ui.graphics.Color.Black.copy(alpha = .62f)) {
                         Icon(painterResource(R.drawable.ic_action_play), null, Modifier.padding(6.dp).size(16.dp),

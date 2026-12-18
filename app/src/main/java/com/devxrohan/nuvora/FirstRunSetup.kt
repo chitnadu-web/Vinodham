@@ -1,7 +1,18 @@
 package com.devxrohan.nuvora
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.text.style.TextAlign
+import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -16,12 +27,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 
 private enum class SetupStep(@StringRes val heading: Int, @StringRes val description: Int) {
+    Welcome(R.string.setup_welcome_to_nuvora, 0),
     Language(R.string.setup_app_language, 0),
-    Extensions(R.string.nuvora_extensions, R.string.setup_extension_hint),
     ProviderLanguages(R.string.setup_provider_languages, R.string.setup_provider_languages_hint),
     Media(R.string.setup_media, R.string.setup_media_hint),
     Layout(R.string.setup_layout, R.string.setup_layout_hint),
@@ -31,169 +40,139 @@ private enum class SetupStep(@StringRes val heading: Int, @StringRes val descrip
 internal fun FirstRunSetup(
     settings: SettingsState,
     repository: SettingsRepository,
-    providers: ProviderRepository,
-    artwork: TmdbService,
     requestUpdatePermission: () -> Unit,
 ) {
-    val installed by providers.installed.collectAsState()
     var index by rememberSaveable { mutableIntStateOf(0) }
-    var manageExtensions by rememberSaveable { mutableStateOf(false) }
-    val step = SetupStep.entries[index]
+    val step = SetupStep.entries[index.coerceIn(SetupStep.entries.indices)]
     val nextFocus = remember { FocusRequester() }
     val remote = usesTelevisionLayout()
     val languageOptions = remember { appLanguageOptions().sortedBy { it.first != "en" } }
     val appLanguageChoices = listOf("" to appStringResource(R.string.setup_system_default)) + languageOptions
-    val context = LocalContext.current
-    val assets = context.assets
-    val presets = remember(assets) { setupRepositories(assets) }
-    val scope = rememberCoroutineScope()
-    var downloading by remember { mutableStateOf<String?>(null) }
-    val installStatus = remember { mutableStateMapOf<String, String>() }
     val scrollState = rememberScrollState()
-    fun finish() {
-        requestUpdatePermission()
-        repository.completeSetup()
-    }
     LaunchedEffect(step) { scrollState.scrollTo(0) }
-    LaunchedEffect(step, remote, manageExtensions) {
-        if (remote && !manageExtensions) {
+    LaunchedEffect(step, remote) {
+        if (remote) {
             withFrameNanos { }
             nextFocus.requestFocus()
         }
     }
-    LaunchedEffect(step) {
-        if (step == SetupStep.Extensions) {
-            try { providers.restore() }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { }
-        }
-    }
-    BackHandler(manageExtensions || index > 0) {
-        if (manageExtensions) manageExtensions = false else index--
-    }
+    BackHandler(index > 0) { index-- }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        if (manageExtensions) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                TextButton(onClick = { manageExtensions = false }, modifier = Modifier.tvFocusHighlight()) {
-                    Text(appStringResource(R.string.setup_back))
+        Column(
+            Modifier.safeDrawingPadding().fillMaxSize().padding(horizontal = if (remote) 34.dp else 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Column(Modifier.widthIn(max = 620.dp).fillMaxWidth().weight(1f)
+                .padding(top = 22.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (step != SetupStep.Welcome) NuvoraWordmark(18.dp)
+                LinearProgressIndicator(
+                    progress = { (index + 1f) / SetupStep.entries.size },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (step != SetupStep.Welcome) Text(appStringResource(step.heading), style = MaterialTheme.typography.headlineMedium)
+                if (step.description != 0) {
+                    Text(appStringResource(step.description), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Box(Modifier.weight(1f)) { ProviderScreen(providers, artwork) }
-            }
-        } else {
-            Column(
-                Modifier.safeDrawingPadding().fillMaxSize().padding(horizontal = if (remote) 34.dp else 20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Column(Modifier.widthIn(max = 620.dp).fillMaxWidth().weight(1f)
-                    .padding(top = 22.dp, bottom = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    NuvoraWordmark(18.dp)
-                    LinearProgressIndicator(
-                        progress = { (index + 1f) / SetupStep.entries.size },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Text(appStringResource(step.heading), style = MaterialTheme.typography.headlineMedium)
-                    if (step.description != 0) {
-                        Text(appStringResource(step.description), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Column(
-                        Modifier.fillMaxWidth().weight(1f).verticalScroll(scrollState),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        when (step) {
-                            SetupStep.Language -> appLanguageChoices.chunked(if (remote) 2 else 1).forEach { row ->
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    row.forEach { (code, label) ->
-                                        Box(Modifier.weight(1f)) {
-                                            SetupChoice(label, code == settings.language.orEmpty()) {
-                                                repository.setLanguage(code.ifBlank { null })
-                                            }
-                                        }
-                                    }
-                                    if (remote && row.size == 1) Spacer(Modifier.weight(1f))
-                                }
-                            }
-                            SetupStep.Extensions -> {
-                                presets.forEach { preset ->
-                                    val installedNames = installed.filter {
-                                        it.metadata.repository == preset.url && it.error == null
-                                    }.map { it.metadata.internalName }.toSet()
-                                    SetupRepositoryCard(
-                                        preset, artwork, installedNames.containsAll(preset.plugins), downloading == null,
-                                        installStatus[preset.url],
-                                    ) {
-                                        if (remote) nextFocus.requestFocus()
-                                        downloading = preset.url
-                                        scope.launch {
-                                            try {
-                                                val downloadingLabel = context.getString(R.string.setup_installing)
-                                                installStatus[preset.url] = downloadingLabel
-                                                val failures = downloadSetupRepository(providers, preset, installedNames) { done, total, name ->
-                                                    installStatus[preset.url] = context.getString(R.string.setup_progress_format,
-                                                        downloadingLabel, done, total, name)
-                                                }
-                                                installStatus[preset.url] = if (failures == 0) context.getString(R.string.setup_downloaded)
-                                                else context.getString(R.string.setup_failure_format,
-                                                    context.getString(R.string.setup_download_failed), failures)
-                                            } catch (cancelled: CancellationException) {
-                                                throw cancelled
-                                            } catch (failure: Exception) {
-                                                installStatus[preset.url] = failure.message ?: context.getString(R.string.setup_download_failed)
-                                            } finally {
-                                                downloading = null
-                                            }
+                Column(
+                    Modifier.fillMaxWidth().weight(1f).verticalScroll(scrollState),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    when (step) {
+                        SetupStep.Welcome -> SetupWelcome(requestUpdatePermission)
+                        SetupStep.Language -> appLanguageChoices.chunked(if (remote) 2 else 1).forEach { row ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                row.forEach { (code, label) ->
+                                    Box(Modifier.weight(1f)) {
+                                        SetupChoice(label, code == settings.language.orEmpty()) {
+                                            repository.setLanguage(code.ifBlank { null })
                                         }
                                     }
                                 }
-                                OutlinedButton(
-                                    onClick = { manageExtensions = true }, enabled = downloading == null,
-                                    modifier = Modifier.tvFocusHighlight(),
-                                ) { Text(appStringResource(R.string.setup_add_repository)) }
+                                if (remote && row.size == 1) Spacer(Modifier.weight(1f))
                             }
-                            SetupStep.ProviderLanguages -> {
-                                val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
-                                setupProviderLanguages.forEach { code ->
-                                    val label = java.util.Locale.forLanguageTag(code).getDisplayLanguage(locale)
-                                    val selected = code in settings.providerLanguages
-                                    SetupChoice(label, selected, multiple = true) {
-                                        repository.setProviderLanguages(if (selected) settings.providerLanguages - code else settings.providerLanguages + code)
-                                    }
+                        }
+                        SetupStep.ProviderLanguages -> {
+                            val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+                            setupProviderLanguages.forEach { code ->
+                                val label = java.util.Locale.forLanguageTag(code).getDisplayLanguage(locale)
+                                val selected = code in settings.providerLanguages
+                                SetupChoice(label, selected, multiple = true) {
+                                    repository.setProviderLanguages(if (selected) settings.providerLanguages - code else settings.providerLanguages + code)
                                 }
                             }
-                            SetupStep.Media -> {
-                                val selected = settings.setupMediaFilters
-                                SetupChoice(appStringResource(R.string.setup_all), selected.isEmpty(), multiple = true) {
-                                    repository.setSetupMediaFilters(emptySet())
-                                }
-                                CatalogSearchFilter.entries.filterNot { it == CatalogSearchFilter.All }.forEach { filter ->
-                                    SetupChoice(filter.displayLabel(), filter in selected, multiple = true) {
-                                        repository.setSetupMediaFilters(if (filter in selected) selected - filter else selected + filter)
-                                    }
+                        }
+                        SetupStep.Media -> {
+                            val selected = settings.setupMediaFilters
+                            SetupChoice(appStringResource(R.string.setup_all), selected.isEmpty(), multiple = true) {
+                                repository.setSetupMediaFilters(emptySet())
+                            }
+                            CatalogSearchFilter.entries.filterNot { it == CatalogSearchFilter.All }.forEach { filter ->
+                                SetupChoice(filter.displayLabel(), filter in selected, multiple = true) {
+                                    repository.setSetupMediaFilters(if (filter in selected) selected - filter else selected + filter)
                                 }
                             }
-                            SetupStep.Layout -> BrowseLayout.entries.forEach { layout ->
-                                SetupChoice(appStringResource(layout.labelResource), settings.browseLayout == layout) { repository.setBrowseLayout(layout) }
-                            }
+                        }
+                        SetupStep.Layout -> BrowseLayout.entries.forEach { layout ->
+                            SetupChoice(appStringResource(layout.labelResource), settings.browseLayout == layout) { repository.setBrowseLayout(layout) }
                         }
                     }
                 }
-                Row(Modifier.widthIn(max = 620.dp).fillMaxWidth().padding(vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (index > 0) TextButton(onClick = { index-- }, modifier = Modifier.tvFocusHighlight()) { Text(appStringResource(R.string.setup_previous)) }
-                    Spacer(Modifier.weight(1f))
-                    if (step != SetupStep.Layout) {
-                        TextButton(onClick = ::finish, enabled = downloading == null, modifier = Modifier.tvFocusHighlight()) { Text(appStringResource(R.string.setup_skip)) }
-                    }
-                    Button(onClick = { if (step == SetupStep.Layout) finish() else index++ },
-                        enabled = downloading == null || remote && step != SetupStep.Layout,
-                        modifier = Modifier.focusRequester(nextFocus).tvFocusHighlight()) {
-                        Text(appStringResource(if (step == SetupStep.Layout) R.string.setup_done else R.string.setup_next))
-                    }
+            }
+            Row(Modifier.widthIn(max = 620.dp).fillMaxWidth().padding(vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (index > 0) TextButton(onClick = { index-- }, modifier = Modifier.tvFocusHighlight()) { Text(appStringResource(R.string.setup_previous)) }
+                Spacer(Modifier.weight(1f))
+                if (step != SetupStep.Layout) {
+                    TextButton(onClick = repository::completeSetup, modifier = Modifier.tvFocusHighlight()) { Text(appStringResource(R.string.setup_skip)) }
+                }
+                Button(onClick = { if (step == SetupStep.Layout) repository.completeSetup() else index++ },
+                    modifier = Modifier.focusRequester(nextFocus).tvFocusHighlight()) {
+                    Text(appStringResource(if (step == SetupStep.Layout) R.string.setup_done else R.string.setup_next))
                 }
             }
         }
     }
+}
 
+@Composable
+private fun SetupWelcome(requestNotifications: () -> Unit) {
+    val context = LocalContext.current
+    val icon = remember(context) {
+        context.packageManager.getApplicationIcon(context.packageName).toBitmap(width = 192, height = 192).asImageBitmap()
+    }
+    val displayBrowserError = appStringResource(R.string.setup_could_not_open_link)
+    fun open(intent: Intent) {
+        try {
+            context.startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            android.widget.Toast.makeText(context, displayBrowserError, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    val packageUri = Uri.fromParts("package", context.packageName, null)
+    val shape = RoundedCornerShape(16.dp)
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Image(icon, contentDescription = null, modifier = Modifier.size(80.dp).clip(shape))
+        Text(appStringResource(R.string.setup_welcome_to_nuvora), style = MaterialTheme.typography.headlineMedium,
+            textAlign = TextAlign.Center)
+        FilledTonalButton(onClick = {
+            open(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/devxrohan/Nuvora")))
+        }, shape = shape, modifier = Modifier.fillMaxWidth().tvFocusHighlight(shape, verticalInset = 4.dp)) {
+            Text(appStringResource(R.string.setup_star_github))
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            OutlinedButton(onClick = requestNotifications, modifier = Modifier.fillMaxWidth().tvFocusHighlight()) {
+                Text(appStringResource(R.string.setup_allow_notifications))
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 26 && BuildConfig.UPDATE_INSTALL_ENABLED && AppUpdates.repository != null) {
+            OutlinedButton(onClick = { open(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, packageUri)) },
+                modifier = Modifier.fillMaxWidth().tvFocusHighlight()) {
+                Text(appStringResource(R.string.setup_allow_app_updates))
+            }
+        }
+    }
 }
 
 @Composable

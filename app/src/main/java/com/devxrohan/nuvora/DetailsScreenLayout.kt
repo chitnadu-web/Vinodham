@@ -52,19 +52,33 @@ internal class TelevisionDetailFocus {
     val back = FocusRequester()
     var play by mutableStateOf<FocusRequester?>(null)
     var playFocused by mutableStateOf(false)
+    var restoreEpisode by mutableStateOf<String?>(null)
+    var rememberEpisode: (String) -> Unit = {}
 }
 
 internal val LocalTelevisionDetailFocus = compositionLocalOf<TelevisionDetailFocus?> { null }
 
 @Composable
+internal fun rememberTelevisionDetailFocus(television: Boolean): TelevisionDetailFocus? {
+    var savedEpisode by rememberSaveable { mutableStateOf<String?>(null) }
+    val focus = remember(television) {
+        if (television) TelevisionDetailFocus().apply { restoreEpisode = savedEpisode } else null
+    }
+    LaunchedEffect(focus) { savedEpisode = null }
+    SideEffect { focus?.rememberEpisode = { savedEpisode = it } }
+    return focus
+}
+
+@Composable
 internal fun DetailsScreenDialog(close: () -> Unit, content: @Composable BoxWithConstraintsScope.() -> Unit) {
     val television = usesTelevisionLayout()
-    val focus = remember(television) { if (television) TelevisionDetailFocus() else null }
+    val focus = rememberTelevisionDetailFocus(television)
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val view = LocalView.current
         val useDarkIcons = MaterialTheme.colorScheme.background != Color.Black
         SideEffect {
             (view.parent as? DialogWindowProvider)?.window?.let {
+                it.setWindowAnimations(0)
                 WindowCompat.getInsetsController(it, view).isAppearanceLightStatusBars = useDarkIcons
             }
         }

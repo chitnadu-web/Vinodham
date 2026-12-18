@@ -10,7 +10,6 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -52,7 +51,7 @@ internal fun LoadingDialog(title: String, message: String, onCancel: () -> Unit)
             }
         },
         confirmButton = {
-            TextButton(onClick = onCancel, modifier = Modifier.focusRequester(focus)) { Text(appStringResource(R.string.nuvora_cancel)) }
+            DialogActionButton(onClick = onCancel, modifier = Modifier.focusRequester(focus)) { Text(appStringResource(R.string.nuvora_cancel)) }
             LaunchedEffect(television) {
                 if (television) focus.requestFocus()
             }

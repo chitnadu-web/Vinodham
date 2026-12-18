@@ -154,20 +154,17 @@ internal fun AddonsScreen(
             activeCatalog != null -> {
                 if (titles.isEmpty() && !busy) item { Text(appStringResource(R.string.app_text_no_titles_found)) }
                 items(titles, key = AddonMedia::id) { media ->
-                    ListItem(headlineContent = { Text(media.item.title) }, modifier = Modifier.clickable(enabled = !busy) {
-                        title = media
-                    })
+                    SettingsActionTile(media.item.title, "", enabled = !busy, open = { title = media })
                 }
             }
             else -> {
                 val entries = addon.catalogs.filterNot(AddonCatalog::requiresExtra)
                 if (entries.isEmpty()) item { Text(appStringResource(R.string.app_text_no_browsable_catalogs)) }
                 items(entries) { catalog ->
-                    ListItem(headlineContent = { Text(catalog.name) }, supportingContent = { Text(catalog.type) },
-                        modifier = Modifier.clickable(enabled = !busy) {
-                            activeCatalog = catalog
-                            task { titles = store.browse(addon, catalog) }
-                        })
+                    SettingsActionTile(catalog.name, catalog.type, enabled = !busy, open = {
+                        activeCatalog = catalog
+                        task { titles = store.browse(addon, catalog) }
+                    })
                 }
             }
         }
@@ -195,11 +192,11 @@ internal fun AddonsScreen(
     remove?.let { entry ->
         AlertDialog(onDismissRequest = { remove = null }, title = { Text("Remove ${entry.name}?") },
             confirmButton = {
-                TextButton(onClick = {
+                DialogActionButton(onClick = {
                     remove = null
                     task { store.remove(entry); activeUrl = null }
                 }) { Text(appStringResource(R.string.ui_action_remove_from_bookmarks)) }
-            }, dismissButton = { TextButton(onClick = { remove = null }) { Text(appStringResource(R.string.nuvora_cancel)) } })
+            }, dismissButton = { DialogActionButton(onClick = { remove = null }) { Text(appStringResource(R.string.nuvora_cancel)) } })
     }
 }
 
