@@ -7,7 +7,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 internal class NuvioWorkerPool(
-    capacity: Int = 3,
+    capacity: Int = NUVIO_SCAN_WORKERS,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val slots = Semaphore(capacity.coerceAtLeast(1))

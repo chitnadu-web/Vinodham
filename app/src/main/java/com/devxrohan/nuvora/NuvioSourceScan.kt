@@ -1,6 +1,12 @@
 package com.devxrohan.nuvora
 
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -29,11 +35,29 @@ internal data class NuvioSourceProgress(
     }
 }
 
+internal fun normalizeNuvioType(type: String): String = when (type.trim().lowercase()) {
+    "series", "show", "anime" -> "tv"
+    "film" -> "movie"
+    else -> type.trim().lowercase()
+}
+
+internal const val NUVIO_SCAN_WORKERS = 4
+
 internal fun List<NuvioManifest>.sourceScrapers(kind: String): List<Pair<NuvioManifest, NuvioScraper>> =
     flatMap { repo ->
-        repo.scrapers.filter { it.android && it.enabled && kind in it.supportedTypes }
+        repo.scrapers.filter { scraper -> scraper.android && scraper.enabled &&
+            scraper.supportedTypes.any { type -> normalizeNuvioType(type) == normalizeNuvioType(kind) }
+        }
             .map { repo to it }
     }
+
+internal class NuvioVerificationBatch : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<NuvioVerificationBatch>
+
+    enum class Choice { Ask, OpenInOrder, CloseAll }
+    @Volatile var choice = Choice.Ask
+    val attemptedHosts = mutableSetOf<String>()
+}
 
 private data class ScraperResult(val streams: List<StreamResult>?, val verification: Boolean = false)
 
@@ -46,12 +70,13 @@ internal suspend fun <T> scanNuvioSources(
     onProgress(progress)
     if (plugins.isEmpty()) return@coroutineScope emptyList()
 
-    val completed = Channel<ScraperResult>(capacity = 3)
+    val verification = currentCoroutineContext()[NuvioVerificationBatch] ?: NuvioVerificationBatch()
+    val completed = Channel<ScraperResult>(capacity = NUVIO_SCAN_WORKERS)
     val queue = plugins.iterator()
     // Workers claim each scraper once. Only the consumer updates the sheet.
     val queueLock = Any()
-    repeat(minOf(plugins.size, 3)) {
-        launch {
+    repeat(minOf(plugins.size, NUVIO_SCAN_WORKERS)) {
+        launch(verification) {
             while (true) {
                 val next = synchronized(queueLock) { if (queue.hasNext()) queue.next() else return@launch }
                 val rows = try {
@@ -67,11 +92,11 @@ internal suspend fun <T> scanNuvioSources(
         }
     }
 
-    val unique = LinkedHashMap<Pair<String, Map<String, String>>, StreamResult>()
+    val unique = LinkedHashMap<Triple<String, String, Map<String, String>>, StreamResult>()
     repeat(plugins.size) {
         val result = completed.receive()
         val previousSize = unique.size
-        result.streams.orEmpty().forEach { stream -> unique.putIfAbsent(stream.url to stream.headers, stream) }
+        result.streams.orEmpty().forEach { stream -> unique.putIfAbsent(stream.sourceChoiceKey(), stream) }
         progress = progress.copy(
             finished = progress.finished + 1,
             failed = progress.failed + if (result.streams == null) 1 else 0,
@@ -81,4 +106,84 @@ internal suspend fun <T> scanNuvioSources(
         onProgress(progress)
     }
     progress.streams
+}
+
+/** A quick response can seed the chooser while other providers remain available to scan. */
+internal suspend fun <T> firstPlayableProviderBatch(
+    providers: List<T>,
+    completed: MutableSet<T>,
+    workers: Int,
+    resolve: suspend (T) -> List<StreamResult>,
+): List<StreamResult> = coroutineScope {
+    val results = Channel<Pair<T, List<StreamResult>>>(workers)
+    val permits = kotlinx.coroutines.sync.Semaphore(workers)
+    val jobs = providers.mapIndexed { index, provider ->
+        launch {
+            if (index > 0) kotlinx.coroutines.delay(160L * minOf(index, workers - 1))
+            permits.acquire()
+            val sources = try {
+                resolve(provider).filter(StreamResult::canPlayInApp)
+            } catch (_: CancellationException) {
+                currentCoroutineContext().ensureActive()
+                emptyList()
+            } catch (_: Exception) {
+                emptyList()
+            } finally {
+                permits.release()
+            }
+            results.send(provider to sources)
+        }
+    }
+    try {
+        repeat(providers.size) {
+            val (provider, sources) = results.receive()
+            completed += provider
+            if (sources.isNotEmpty()) return@coroutineScope sources
+        }
+        emptyList()
+    } finally {
+        jobs.forEach { it.cancel() }
+    }
+}
+
+internal class ProviderScanSession(val scope: CoroutineScope, val forceRefresh: Boolean = false) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<ProviderScanSession>
+}
+
+internal fun StreamResult.sourceChoiceKey() = Triple(addonOrigin ?: providerName, url, headers)
+
+internal class ContinuousProviderScan {
+    private data class Progress(val finished: Boolean, val streams: List<StreamResult>)
+    private val state = MutableStateFlow(Progress(false, emptyList()))
+
+    fun publish(streams: List<StreamResult>, finished: Boolean = false) {
+        val next = streams.filter(StreamResult::canPlayInApp).distinctBy(StreamResult::sourceChoiceKey)
+        state.value = Progress(finished, next)
+    }
+
+    fun finish() { state.value = state.value.copy(finished = true) }
+
+    suspend fun first(): List<StreamResult> = state.first { it.finished || it.streams.isNotEmpty() }.streams
+
+    suspend fun updates(emit: (List<StreamResult>) -> Unit) {
+        state.onEach { emit(it.streams) }.first { it.finished }
+    }
+}
+
+internal suspend fun startProviderScan(
+    scan: suspend ((List<StreamResult>) -> Unit) -> List<StreamResult>,
+): ContinuousProviderScan? {
+    val session = currentCoroutineContext()[ProviderScanSession] ?: return null
+    val result = ContinuousProviderScan()
+    session.scope.launch(session) {
+        try {
+            val streams = scan { result.publish(it) }
+            result.publish(streams, finished = true)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            result.finish()
+        }
+    }
+    return result
 }

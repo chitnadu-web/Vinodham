@@ -76,7 +76,7 @@ internal class ProviderRepository(private val context: Context, private val engi
     }
 
     fun registeredProviders(includeStartupCache: Boolean = false): List<ProviderRef> {
-        val cached = if (includeStartupCache && !restored) startupProviders else emptyList()
+        val cached = if (includeStartupCache) startupProviders else emptyList()
         val registered = installed.value.flatMap { plugin ->
             val repository = repositories.value.firstOrNull { it.url == plugin.metadata.repository }
             val entry = repository?.entries?.firstOrNull { it.internalName == plugin.metadata.internalName }
@@ -86,7 +86,8 @@ internal class ProviderRepository(private val context: Context, private val engi
                 provider.copy(iconUrl = icon)
             }
         }
-        return (registered + cached).distinctBy(ProviderRef::key)
+        return (registered + cached.filter { provider -> provider.file.isFile &&
+            (!restored || installed.value.any { it.file == provider.file && it.error != null }) }).distinctBy(ProviderRef::key)
     }
 
     private val startupProviders by lazy {
@@ -100,7 +101,13 @@ internal class ProviderRepository(private val context: Context, private val engi
     }
 
     private fun saveProviderIndex(editor: android.content.SharedPreferences.Editor) {
-        val records = savedPlugins.value.filter { it.capabilities.isNotEmpty() }.map { plugin ->
+        val previous = readArray("provider_catalog_index").associateBy { it.optString("file") }
+        val records = savedPlugins.value.mapNotNull { plugin ->
+            if (plugin.capabilities.isEmpty()) {
+                return@mapNotNull previous[plugin.file.name]?.takeIf {
+                    plugin.error != null && plugin.file.isFile && it.optLong("modified") == plugin.file.lastModified()
+                }
+            }
             JSONObject().put("file", plugin.file.name).put("modified", plugin.file.lastModified())
                 .put("providers", JSONArray(plugin.capabilities.map { provider ->
                     JSONObject().put("name", provider.name).put("hasMainPage", provider.hasHome)
@@ -110,6 +117,12 @@ internal class ProviderRepository(private val context: Context, private val engi
                 }))
         }
         editor.putString("provider_catalog_index", JSONArray(records).toString())
+    }
+
+    fun providerUsage(key: String): Int = prefs.getInt("provider_usage:$key", 0)
+
+    fun recordProviderUse(key: String) {
+        prefs.edit().putInt("provider_usage:$key", (providerUsage(key) + 1).coerceAtMost(10_000)).apply()
     }
 
     fun homeProviderKey(): String? = prefs.getString("active_provider_id", null)
@@ -171,8 +184,8 @@ internal class ProviderRepository(private val context: Context, private val engi
                 InstalledPlugin(entry, file, emptyList(), failure.message ?: "Couldn't load plugin")
             }
             // Publish the preferred provider as soon as its local artifact is usable.
-            if (index == 0) savedPlugins.value = listOf(loaded)
             restoredPlugins += loaded
+            if (index == 0) savedPlugins.value = listOf(loaded)
         }
         restored = true
         savedPlugins.value = restoredPlugins
@@ -552,6 +565,21 @@ internal class ProviderRepository(private val context: Context, private val engi
         engine.createExtensionPage(context, session, node, fullScreen, onExit)
 
     fun releaseExtensionPage(view: android.view.View) = engine.releaseExtensionPage(view)
+
+    suspend fun retryProvider(provider: ProviderRef) {
+        commands.withLock {
+            val failed = installed.value.firstOrNull { it.file == provider.file && it.error != null } ?: return@withLock
+            val replacement = try {
+                load(failed.metadata, failed.file)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                failed.copy(error = error.message ?: "Couldn't load the provider")
+            }
+            savedPlugins.value = savedPlugins.value.map { if (it.file == failed.file) replacement else it }
+            prefs.edit().also(::saveProviderIndex).apply()
+        }
+    }
 
     suspend fun applySettings(plugin: InstalledPlugin) {
         commands.withLock {

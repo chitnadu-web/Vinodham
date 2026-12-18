@@ -3,8 +3,10 @@ package com.devxrohan.nuvora
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -30,12 +32,14 @@ internal fun NuvioSourcesDialog(
     val context = LocalContext.current
     val downloadEntries = rememberDownloadEntries(downloads)
     var seasons by remember { mutableStateOf<List<TmdbSeason>?>(null) }
+    var savedSeason by rememberSaveable(title.key) { mutableStateOf(initialEpisode?.season?.number) }
     var season by remember { mutableStateOf(initialEpisode?.season) }
     var episode by remember { mutableStateOf(initialEpisode?.episode) }
     var pickSeason by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     val tv = title.kind == "tv"
+    val navigation = rememberTelevisionDetailFocus(usesTelevisionLayout())
     val (ascending, reverseOrder) = rememberEpisodeOrder()
     val language = settings.exploreLanguage
     val apiKey = settings.nuvioTmdbKey
@@ -63,7 +67,8 @@ internal fun NuvioSourcesDialog(
         if (tv && browsingEpisodes && seasons == null) {
             try {
                 seasons = catalog.seasons(resolvedTitle, apiKey, language)
-                if (season == null) season = seasons?.firstOrNull { it.number > 0 } ?: seasons?.firstOrNull()
+                if (season == null) season = seasons?.firstOrNull { it.number == savedSeason }
+                    ?: seasons?.firstOrNull { it.number > 0 } ?: seasons?.firstOrNull()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -98,7 +103,7 @@ internal fun NuvioSourcesDialog(
         val requestedEpisode = episode?.number
         scanNuvioSources(plugins, onProgress = { scan = it }) { (repo, scraper) ->
             runtime.sources(store.code(repo, scraper), scraper, resolvedTitle, requestedSeason, requestedEpisode,
-                store.options(repo, scraper), apiKey)
+                store.options(repo, scraper), apiKey, interactive = true)
         }
     }
 
@@ -123,6 +128,8 @@ internal fun NuvioSourcesDialog(
 
     val recent by history.items.collectAsState()
     val resume = recent.resumeEntry(listOf(title.key, baseWithEpisodes.parentPlaybackUrl).distinct())
+    val listState = rememberLazyListState()
+    val saveEpisodeScroll = rememberEpisodeScrollRestore(listState, browsingEpisodes && !episodes.isNullOrEmpty())
     AlertDialog(onDismissRequest = close, title = {
         DetailHeadingActions {
             Column {
@@ -133,7 +140,8 @@ internal fun NuvioSourcesDialog(
             }
         }
     }, text = {
-        LazyColumn(Modifier.heightIn(max = 450.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        CompositionLocalProvider(LocalTelevisionDetailFocus provides navigation) {
+        LazyColumn(Modifier.heightIn(max = 450.dp), state = listState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (resume != null) item(key = "resume") {
                 DetailPlayButton(resume) { requestResume(resume) }
                 if (!tv) DetailWatchProgress(resume)
@@ -141,7 +149,7 @@ internal fun NuvioSourcesDialog(
             (mappingError ?: error)?.let { message ->
                 item {
                     Text(message, color = MaterialTheme.colorScheme.error)
-                    TextButton(onClick = { error = null; retry++ }) { Text(appStringResource(R.string.setup_retry)) }
+                    DialogActionButton(onClick = { error = null; retry++ }) { Text(appStringResource(R.string.setup_retry)) }
                 }
             }
             val resolvedTitle = mappedTitle
@@ -155,8 +163,8 @@ internal fun NuvioSourcesDialog(
                 season?.let { current ->
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = { pickSeason = true }) { Text(current.name) }
-                            TextButton(onClick = reverseOrder, modifier = Modifier.tvFocusHighlight()) {
+                            DialogActionButton(onClick = { pickSeason = true }) { Text(current.name) }
+                            DialogActionButton(onClick = reverseOrder) {
                                 Text(appStringResource(if (ascending) R.string.ui_oldest_first else R.string.ui_newest_first))
                             }
                         }
@@ -170,12 +178,15 @@ internal fun NuvioSourcesDialog(
                     DetailEpisodeRow(
                         "E${row.number} · ${row.name}", row.still, row.runtime, catalog,
                         play = {
+                            savedSeason = season?.number
+                            saveEpisodeScroll()
                             if (entry != null && offline != null) play(PlaybackLaunch(entry.item, offline))
                             else episode = row
                         },
                         watchHistory = history.detailEpisodeHistory(
                             listOf(baseWithEpisodes.parentPlaybackUrl), season?.number ?: 1, row.number,
                         ),
+                        focusKey = "${season?.number}:${row.number}",
                     )
                 }
             } else {
@@ -189,7 +200,7 @@ internal fun NuvioSourcesDialog(
                 currentScan?.emptyMessage()?.let { message ->
                     item(key = "scan-empty") {
                         Text(message)
-                        if (currentScan.total > 0) TextButton(onClick = { retry++ }) { Text(appStringResource(R.string.setup_retry)) }
+                        if (currentScan.total > 0) DialogActionButton(onClick = { retry++ }) { Text(appStringResource(R.string.setup_retry)) }
                     }
                 }
                 if (ordered.isNotEmpty()) item(key = "source-filters") {
@@ -222,10 +233,11 @@ internal fun NuvioSourcesDialog(
                         })
                     }, download = { download(media, stream) })
                 }
-                if (tv) item { TextButton(onClick = { episode = null; error = null }) { Text(appStringResource(R.string.ui_episodes)) } }
+                if (tv) item { DialogActionButton(onClick = { episode = null; error = null }) { Text(appStringResource(R.string.ui_episodes)) } }
             }
         }
-    }, confirmButton = { TextButton(onClick = close) { Text(appStringResource(R.string.nuvora_close)) } })
+        }
+    }, confirmButton = { DialogActionButton(onClick = close) { Text(appStringResource(R.string.nuvora_close)) } })
     if (pickSeason) SeasonPicker(seasons.orEmpty(), season?.number, close = { pickSeason = false }) { season = it }
 
 }

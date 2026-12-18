@@ -31,6 +31,7 @@ internal fun NuvioSettings(
     var selectedUrl by remember { mutableStateOf<String?>(null) }
     var add by remember { mutableStateOf(false) }
     var editTmdbKey by remember { mutableStateOf(false) }
+    var testScrapers by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }
@@ -78,16 +79,24 @@ internal fun NuvioSettings(
             }
             if (target == "repositories") {
                 item {
-                    SettingsTile(appStringResource(R.string.app_text_tmdb_api_key), if (settings.nuvioTmdbKey.isBlank()) "Configure a catalog key" else "Configured") {
-                        editTmdbKey = true
-                    }
-                    ListItem(headlineContent = { Text(appStringResource(R.string.app_text_auto_update)) }, trailingContent = {
-                        Switch(autoUpdate, { enabled ->
+                    SettingsGroup("Plugin settings") {
+                        SettingsTile(appStringResource(R.string.app_text_tmdb_api_key), when {
+                            settings.nuvioTmdbKey.isNotBlank() -> "Configured"
+                            hasTmdbCatalog(settings.nuvioTmdbKey) -> "Using the Nuvora catalog endpoint"
+                            else -> "Configure a catalog key"
+                        }) {
+                            editTmdbKey = true
+                        }
+                        HorizontalDivider()
+                        SettingsTile("Test scrapers", "Check each installed scraper individually") { testScrapers = true }
+                        HorizontalDivider()
+                        SettingsSwitchRow(appStringResource(R.string.app_text_auto_update), autoUpdate, change = { enabled ->
                             store.setAutoUpdate(enabled)
                             if (enabled) run { store.refreshAll(automatic = true, onFailure = { failure = it }) }
                         }, enabled = !busy)
-                    })
+                    }
                 }
+                item(key = "repository-heading") { SettingsGroupHeading(appStringResource(R.string.app_text_repositories)) }
                 if (repos.isEmpty()) item { Text(appStringResource(R.string.app_text_add_a_repository_manifest_to_install_its_scrapers)) }
                 items(repos, key = NuvioManifest::url) { entry ->
                     ExtensionManagerCard(entry.name, "${entry.scrapers.size} scrapers",
@@ -118,7 +127,8 @@ internal fun NuvioSettings(
             }
         }
     }
-    if (editTmdbKey) TmdbKeyDialog(settings.nuvioTmdbKeyOverride, catalog, { editTmdbKey = false }, saveTmdbKey)
+    if (testScrapers) NuvioDiagnosticsDialog(repos, store, runtime, catalog, settings.nuvioTmdbKey) { testScrapers = false }
+    if (editTmdbKey) TmdbKeyDialog(settings.tmdbKey, catalog, { editTmdbKey = false }, saveTmdbKey)
 
     if (add && !busy) RepositoryInputDialog(
         title = appStringResource(R.string.app_text_add_nuvio_repository),
@@ -132,8 +142,8 @@ internal fun NuvioSettings(
     }
     remove?.let { repo ->
         AlertDialog(onDismissRequest = { remove = null }, title = { Text(appStringResource(R.string.ui_remove_repo_question, repo.name)) }, confirmButton = {
-            TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = { remove = null; run { store.remove(repo); selectedUrl = null } }) { Text(appStringResource(R.string.ui_action_remove_from_bookmarks)) }
-        }, dismissButton = { TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = { remove = null }) { Text(appStringResource(R.string.nuvora_cancel)) } })
+            DialogActionButton(onClick = { remove = null; run { store.remove(repo); selectedUrl = null } }) { Text(appStringResource(R.string.ui_action_remove_from_bookmarks)) }
+        }, dismissButton = { DialogActionButton(onClick = { remove = null }) { Text(appStringResource(R.string.nuvora_cancel)) } })
     }
     custom?.let { (repo, scraper, fields) ->
         PluginOptions(scraper.name, fields, store.options(repo, scraper), close = { custom = null }) { configured ->
@@ -165,10 +175,8 @@ private fun PluginOptions(title: String, fields: List<JSONObject>, previous: JSO
                 when (field.optString("type", "info")) {
                     "header" -> Text(label, style = MaterialTheme.typography.titleMedium)
                     "info" -> Text(field.text("description") ?: label)
-                    "toggle" -> if (key != null) ListItem(
-                        headlineContent = { Text(label) },
-                        supportingContent = field.text("description")?.let { description -> { Text(description) } },
-                        trailingContent = { Switch(values[key] == true, { values[key] = it }) },
+                    "toggle" -> if (key != null) SettingsSwitchRow(
+                        label, values[key] == true, { values[key] = it }, field.text("description"),
                     )
                     "text", "number" -> if (key != null) {
                         val numeric = field.optString("type") == "number"
@@ -199,9 +207,8 @@ private fun PluginOptions(title: String, fields: List<JSONObject>, previous: JSO
                             }
                             val selected = values[key]?.toString()
                             val selectedLabel = options.firstOrNull { it.first == selected }?.second ?: selected
-                            TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = { choices = key to options }, enabled = options.isNotEmpty()) {
-                                Text(if (selectedLabel.isNullOrBlank()) label else "$label · $selectedLabel")
-                            }
+                            SettingsActionTile(label, selectedLabel.orEmpty(), enabled = options.isNotEmpty(),
+                                open = { choices = key to options })
                         }
                     }
                 }
@@ -212,7 +219,7 @@ private fun PluginOptions(title: String, fields: List<JSONObject>, previous: JSO
             val raw = values[key]?.toString().orEmpty()
             raw.isBlank() || raw.toDoubleOrNull()?.isFinite() == true
         }
-        TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), enabled = valid, onClick = {
+        DialogActionButton(enabled = valid, onClick = {
             val saved = JSONObject(values)
             for (key in numberKeys) {
                 val number = values[key]?.toString()?.toDoubleOrNull()
@@ -223,8 +230,8 @@ private fun PluginOptions(title: String, fields: List<JSONObject>, previous: JSO
         }) { Text(appStringResource(R.string.nuvora_save)) }
     }, dismissButton = {
         Row {
-            TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = close) { Text(appStringResource(R.string.nuvora_cancel)) }
-            TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = { save(JSONObject()); close() }) { Text(appStringResource(R.string.ui_reset_btn)) }
+            DialogActionButton(onClick = close) { Text(appStringResource(R.string.nuvora_cancel)) }
+            DialogActionButton(onClick = { save(JSONObject()); close() }) { Text(appStringResource(R.string.ui_reset_btn)) }
         }
     })
     choices?.let { (key, options) ->
