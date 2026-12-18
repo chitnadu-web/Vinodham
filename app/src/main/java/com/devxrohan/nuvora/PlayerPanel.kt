@@ -58,9 +58,11 @@ internal fun PlayerSidePanel(
     playbackState: NativePlaybackState,
     onPickQuality: (Int?) -> Unit,
     onFindMoreSources: (() -> Unit)?,
+    loadingAdditionalSources: Boolean = false,
     audioTracks: List<Pair<Int, String>>,
     subtitleTracks: List<Pair<Int, String>>,
     sidecarTracks: List<SidecarTrack>,
+    activeStream: StreamResult,
     selectedSidecar: SidecarTrack?,
     sidecarLoading: Boolean,
     onPickSidecar: (SidecarTrack) -> Unit,
@@ -90,7 +92,8 @@ internal fun PlayerSidePanel(
     val qualityLadder = data.qualityLadder
     val qualityPick = data.qualityPick
     var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
-    var subPage by remember(selectedTab) { mutableStateOf(SubtitleSubPage.Main) }
+    var subPage by remember(initialTab) { mutableStateOf(SubtitleSubPage.Main) }
+    var searchFromSources by remember(initialTab) { mutableStateOf(false) }
     val panelFocus = remember { FocusRequester() }
     val remote = usesTelevisionLayout()
     val metrics = PlayerPanelMetrics.forTelevision(remote)
@@ -99,14 +102,34 @@ internal fun PlayerSidePanel(
     val onlineFocus = remember { FocusRequester() }
     val styleFocus = remember { FocusRequester() }
     val embeddedSubtitles = remember(subtitleTracks) { subtitleTracks.filter { it.first >= 0 } }
-    val linkedSubtitles = remember(sidecarTracks) { sidecarTracks.distinctBy(SidecarTrack::url) }
+    val rawTarget = remember(item, currentEpisode, activeStream) { SubtitleSearchTarget.from(item, currentEpisode, activeStream) }
+    val showAddonSubtitles = selectedTab == PlayerPanelTab.Sources || selectedTab == PlayerPanelTab.Subtitles
+    val target by produceState(rawTarget, rawTarget, showAddonSubtitles) {
+        value = rawTarget
+        if (showAddonSubtitles && !activeStream.appLocalMedia && item.kind != MediaKind.livestream) {
+            value = subtitleSearch.resolveTarget(rawTarget, item, artwork, settings)
+        }
+    }
+    val addonSubtitles by produceState(emptyList<SidecarTrack>(), target, showAddonSubtitles) {
+        value = emptyList()
+        if (!showAddonSubtitles || activeStream.appLocalMedia || item.kind == MediaKind.livestream) return@produceState
+        try {
+            value = subtitleSearch.addonTracks(target)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) { }
+    }
+    val linkedSubtitles = remember(sidecarTracks, addonSubtitles) { (sidecarTracks + addonSubtitles).distinctBy(SidecarTrack::url) }
     var restorePage by remember { mutableStateOf<SubtitleSubPage?>(null) }
     fun backToSubtitles() {
-        restorePage = subPage
+        if (searchFromSources) {
+            searchFromSources = false
+            selectedTab = PlayerPanelTab.Sources
+        } else restorePage = subPage
         subPage = SubtitleSubPage.Main
     }
     LaunchedEffect(selectedTab, remote) {
-        if (remote && selectedTab !in setOf(PlayerPanelTab.Episodes, PlayerPanelTab.Sources, PlayerPanelTab.Tracks)) panelFocus.requestFocus()
+        if (remote && selectedTab == PlayerPanelTab.Subtitles && subPage == SubtitleSubPage.Main) panelFocus.requestFocus()
     }
     LaunchedEffect(restorePage, subPage, remote) {
         val target = restorePage ?: return@LaunchedEffect
@@ -122,12 +145,22 @@ internal fun PlayerSidePanel(
     if (selectedTab == PlayerPanelTab.Sources || selectedTab == PlayerPanelTab.Tracks) {
         PlayerSelectionDialog(
             sourcesMode = selectedTab == PlayerPanelTab.Sources,
-            data = data, playbackState = playbackState, audioTracks = audioTracks,
+            data = data, playbackState = playbackState, artwork = artwork, audioTracks = audioTracks,
             subtitleTracks = embeddedSubtitles, sidecarTracks = linkedSubtitles, selectedSidecar = selectedSidecar,
-            onFindMoreSources = onFindMoreSources, onPickSource = onPickSource, onPickQuality = onPickQuality,
+            onFindMoreSources = onFindMoreSources, loadingAdditionalSources = loadingAdditionalSources, onPickSource = onPickSource, onPickQuality = onPickQuality,
             onPickAudio = onPickAudio, onPickSubtitle = onPickSubtitle, onPickSidecar = onPickSidecar,
             onOpenLocalSubtitle = onOpenLocalSubtitle,
-            onSubtitleOptions = { selectedTab = PlayerPanelTab.Subtitles }, onClose = onClose,
+            onSearchSubtitles = {
+                searchFromSources = true
+                subPage = SubtitleSubPage.SearchOnline
+                selectedTab = PlayerPanelTab.Subtitles
+            },
+            onClose = onClose,
+            subtitleSettings = { modifier ->
+                SubtitleStylePanel(settings, settingsRepository, modifier) {
+                    DelayStepperRow("Subtitle delay", playbackState.subtitleDelay, onStepSubtitleDelay)
+                }
+            },
         )
         return
     }
@@ -171,8 +204,7 @@ internal fun PlayerSidePanel(
                     PlayerPanelPage(title, metrics.divider, ::backToSubtitles, onClose) {
                         when (subPage) {
                             SubtitleSubPage.SearchOnline -> SubtitleOnlineSearchView(
-                                item = item,
-                                episode = currentEpisode,
+                                target = target,
                                 settings = settings,
                                 settingsRepository = settingsRepository,
                                 service = subtitleSearch,
@@ -326,22 +358,20 @@ private fun DelayStepperRow(label: String, delayUs: Long, onStep: (Long?) -> Uni
 
 @Composable
 private fun SubtitleOnlineSearchView(
-    item: MediaItem,
-    episode: MediaEpisode?,
+    target: SubtitleSearchTarget,
     settings: SettingsState,
     settingsRepository: SettingsRepository,
     service: SubtitleSearchService,
     onApply: (Uri) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val target = remember(item, episode) { SubtitleSearchTarget.from(item, episode) }
     var query by remember(target) { mutableStateOf(target.title) }
     var loading by remember { mutableStateOf(false) }
     var downloadingId by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var results by remember { mutableStateOf<List<OnlineSubtitle>?>(null) }
     var searchTrigger by remember(target) { mutableIntStateOf(0) }
-    var submitted by remember(target) { mutableStateOf<SubtitleSearchTarget?>(target.takeIf { it.hasId }) }
+    var submitted by remember(target) { mutableStateOf<SubtitleSearchTarget?>(target) }
 
     fun runSearch() {
         if (query.isBlank()) return

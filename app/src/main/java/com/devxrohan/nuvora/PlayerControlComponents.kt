@@ -6,6 +6,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -35,12 +38,62 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun PlayerMattePill(
     text: String, label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
     remote: Boolean, enabled: Boolean = true, primary: Boolean = false, icon: Int? = null, loading: Boolean = false,
+    onHold: (() -> Unit)? = null,
+    onHoldEnd: ((Boolean) -> Unit)? = null,
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val scope = rememberCoroutineScope()
+    val holdStep by rememberUpdatedState(onHold)
+    val finishHold by rememberUpdatedState(onHoldEnd)
+    var holdJob by remember { mutableStateOf<Job?>(null) }
+    LaunchedEffect(interaction, enabled, onHold != null) {
+        try {
+            interaction.interactions.collect { event ->
+                if (event is PressInteraction.Release || event is PressInteraction.Cancel) {
+                    if (holdJob != null) {
+                        holdJob?.cancel()
+                        holdJob = null
+                        finishHold?.invoke(event is PressInteraction.Release)
+                    }
+                }
+            }
+        } finally {
+            if (holdJob != null) {
+                holdJob?.cancel()
+                holdJob = null
+                finishHold?.invoke(false)
+            }
+        }
+    }
+    val click = if (onHold == null) {
+        Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+    } else {
+        Modifier.combinedClickable(
+            interactionSource = interaction,
+            indication = androidx.compose.foundation.LocalIndication.current,
+            enabled = enabled,
+            role = Role.Button,
+            onClick = onClick,
+            onLongClick = {
+                holdStep?.invoke()
+                holdJob = scope.launch {
+                    while (true) {
+                        delay(160)
+                        holdStep?.invoke()
+                    }
+                }
+            },
+        )
+    }
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(if (remote && focused) 1.04f else 1f,
         tween(PlayerChromeStyle.MotionMs), label = "player focus")
@@ -65,7 +118,7 @@ internal fun PlayerMattePill(
                 }
             }
             .semantics { contentDescription = label }
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .then(click)
             .padding(horizontal = if (primary) 16.dp else 12.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -136,16 +189,19 @@ internal fun PlayerTransport(
     playing: Boolean, seekSeconds: Int, canSeek: Boolean, remote: Boolean, focus: FocusRequester,
     rewind: () -> Unit, toggle: () -> Unit, forward: () -> Unit, modifier: Modifier = Modifier,
     controlModifier: Modifier = Modifier, loading: Boolean = false,
+    holdSeek: ((Int) -> Unit)? = null, finishHold: ((Boolean) -> Unit)? = null,
 ) {
     Row(modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(if (remote) 26.dp else 20.dp),
         verticalAlignment = Alignment.CenterVertically) {
         PlayerMattePill("−${seekSeconds}s", "Rewind $seekSeconds seconds", rewind, modifier = controlModifier, remote = remote, enabled = canSeek,
-            icon = R.drawable.ic_replay_10.takeIf { seekSeconds == 10 })
+            icon = R.drawable.ic_replay_10.takeIf { seekSeconds == 10 },
+            onHold = holdSeek?.let { seek -> { seek(-1) } }, onHoldEnd = finishHold)
         PlayerMattePill(if (playing) "Ⅱ" else "▶", if (playing) "Pause" else "Play",
             toggle, Modifier.focusRequester(focus).then(controlModifier), remote, primary = true,
             icon = if (playing) R.drawable.ic_pause else R.drawable.ic_play_arrow, loading = loading)
         PlayerMattePill("+${seekSeconds}s", "Forward $seekSeconds seconds", forward, modifier = controlModifier, remote = remote, enabled = canSeek,
-            icon = R.drawable.ic_forward_10.takeIf { seekSeconds == 10 })
+            icon = R.drawable.ic_forward_10.takeIf { seekSeconds == 10 },
+            onHold = holdSeek?.let { seek -> { seek(1) } }, onHoldEnd = finishHold)
     }
 }
 
@@ -156,6 +212,8 @@ internal fun PlayerIcon(icon: Int, label: String, modifier: Modifier = Modifier,
     }
 }
 
+internal val PlayerActionShape = RoundedCornerShape(10.dp)
+
 @Composable
 internal fun TvPlayerAction(
     icon: Int,
@@ -165,7 +223,7 @@ internal fun TvPlayerAction(
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(10.dp)
+    val shape = PlayerActionShape
     val scale = animateFloatAsState(if (focused) 1.045f else 1f, tween(135), label = "TV player action focus")
     val filled = primary || focused
     Button(

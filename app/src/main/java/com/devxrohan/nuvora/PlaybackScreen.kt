@@ -11,6 +11,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.focusGroup
@@ -76,6 +79,7 @@ internal fun PlaybackScreen(
     subtitleSearch: SubtitleSearchService,
     pip: PlaybackPip,
     debrid: DebridService,
+    onSourcePlayed: (StreamResult) -> Unit,
     retain: (PlaybackLaunch) -> Unit,
     sync: (MediaItem, String, Double, String) -> Unit,
     onClose: (MediaItem, MediaEpisode?) -> Unit,
@@ -132,22 +136,41 @@ internal fun PlaybackScreen(
 
 
     var currentItem by remember(launch) { mutableStateOf(launch.item) }
+    LaunchedEffect(launch) {
+        val load = launch.hydrateEpisodes ?: return@LaunchedEffect
+        try {
+            val episodes = kotlinx.coroutines.withTimeoutOrNull(20_000L) { load() }.orEmpty()
+            if (episodes.isNotEmpty() && currentItem.url == launch.item.url) currentItem = currentItem.copy(episodes = episodes)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // The saved source can still play if episode metadata is unavailable.
+        }
+    }
     var candidates by remember(launch) { mutableStateOf(launch.candidates.ifEmpty { listOf(launch.stream) }) }
     var activeStream by remember(launch) { mutableStateOf(launch.stream) }
-    var extraSourcesRequested by remember(launch) { mutableStateOf(false) }
+    var extraSourcesRequested by remember(launch) { mutableStateOf(launch.autoLoadAdditionalSources) }
+    var loadingAdditionalSources by remember(launch) { mutableStateOf(false) }
     LaunchedEffect(launch, currentItem.url, extraSourcesRequested) {
         if (!extraSourcesRequested) return@LaunchedEffect
-        val load = launch.additionalSources ?: return@LaunchedEffect
+        val load = launch.additionalSources
+        val progressive = launch.streamAdditionalSources
+        if (load == null && progressive == null) return@LaunchedEffect
         if (currentItem.url != launch.item.url) return@LaunchedEffect
+        loadingAdditionalSources = true
         try {
-            val added = load().filter(StreamResult::canPlayInApp)
-            candidates = (candidates + added).distinctBy { it.url to it.headers }
+            fun append(streams: List<StreamResult>) {
+                candidates = (candidates + streams.filter(StreamResult::canPlayInApp)).distinctBy(StreamResult::sourceChoiceKey)
+            }
+            if (progressive != null) progressive(::append)
+            else kotlinx.coroutines.withTimeoutOrNull(35_000L) { load?.invoke()?.let(::append) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) { }
+        finally { loadingAdditionalSources = false }
     }
     var activeSourceIndex by remember(launch) {
-        mutableIntStateOf(launch.candidates.indexOfFirst { it.url == launch.stream.url && it.headers == launch.stream.headers }.coerceAtLeast(0))
+        mutableIntStateOf(launch.candidates.indexOfFirst { it.sourceChoiceKey() == launch.stream.sourceChoiceKey() }.coerceAtLeast(0))
     }
     var failedSources by remember(launch) { mutableStateOf(emptySet<Int>()) }
     var playedSources by remember(launch) { mutableStateOf(emptySet<Int>()) }
@@ -173,6 +196,11 @@ internal fun PlaybackScreen(
     var verificationJob by remember { mutableStateOf<Job?>(null) }
     var showingVerification by remember { mutableStateOf(false) }
     var switchingEpisode by remember { mutableStateOf(false) }
+    var sourceSwitch by remember { mutableStateOf<Job?>(null) }
+    var heldSwitchFrame by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var sourceSwitchPosition by remember { mutableStateOf<Long?>(null) }
+    var sourceSwitchOpenGeneration by remember { mutableIntStateOf(0) }
+    val bypassedRelaySources = remember(launch) { mutableSetOf<StreamResult>() }
     var episodeRetry by remember { mutableStateOf<MediaEpisode?>(null) }
 
     var rememberedAudio by remember(currentItem.url) { mutableStateOf<RememberedTrack?>(null) }
@@ -228,8 +256,8 @@ internal fun PlaybackScreen(
     var lastBufferedPosition by remember { mutableLongStateOf(-1L) }
     var bytesArrivedAtMs by remember { mutableLongStateOf(0L) }
     var lastStallAction by remember { mutableStateOf(StallAction.None) }
-    val stallClock = remember { StallClock() }
-    val firstFrameWatch = remember { FirstFrameWatch() }
+    val stallClock = remember { androidStallClock() }
+    val firstFrameWatch = remember { androidFirstFrameWatch() }
     val videoHealthWatch = remember { VideoHealthWatch() }
     val bufferEstimator = remember { BufferedAheadEstimator() }
     var bufferFraction by remember { mutableFloatStateOf(0f) }
@@ -310,26 +338,25 @@ internal fun PlaybackScreen(
         value = SkipServices.forEpisode(identified, settings.introDb, settings.animeSkipClient)
     }
     val availableSkips = remember(skipSegments, state.duration) { sanitizeSegments(skipSegments, state.duration / 1000.0) }
-    val activeSkip by nativeSnapshot.selectPlayerValue(availableSkips, endedCardVisible) {
-        if (it.isSeekable && !endedCardVisible) segmentAt(availableSkips, it.position)
+    val lacksRanges = sourceChecks[activeSourceIndex] == SourceReachability.NoRanges
+    val activeSkip by nativeSnapshot.selectPlayerValue(availableSkips, endedCardVisible, lacksRanges) {
+        if (it.isSeekable && !endedCardVisible && !lacksRanges) segmentAt(availableSkips, it.position)
             ?.takeUnless { segment -> segment.end == Double.MAX_VALUE } else null
     }
 
     val liveSource = remember(currentItem, activeStream.url) { isLiveSource(currentItem, activeStream.url) }
     val isLive = state.isLive || liveSource
     val manifestSegmentMs = (engineManifest ?: activeManifestInfo.value)?.segmentMs
-    val canSeek by nativeSnapshot.selectPlayerValue(isLive, manifestSegmentMs, switchingEpisode) {
-        !switchingEpisode && (if (isLive) LiveWindow.from(it, manifestSegmentMs) != null else it.isSeekable)
+    val canSeek by nativeSnapshot.selectPlayerValue(isLive, manifestSegmentMs, switchingEpisode, lacksRanges) {
+        !switchingEpisode && (if (isLive) LiveWindow.from(it, manifestSegmentMs) != null else it.isSeekable && !lacksRanges)
     }
     val playableNext = nextEpisode?.takeIf { launch.resolveEpisodeSources != null && torrentFileOverride == null && !isLive }
     val showNext by nativeSnapshot.selectPlayerValue(playableNext, availableSkips, switchingEpisode, hadFrames) {
-        val remaining = it.duration - it.position
-        playableNext != null && !switchingEpisode && hadFrames && it.duration > 0 && remaining >= 0 &&
-            (remaining <= minOf(30_000L, it.duration / 5) || remaining <= minOf(120_000L, it.duration / 5) &&
-                availableSkips.any { segment -> segment.type == SkipType.Outro && it.position >= segment.start * 1000 })
+        playableNext != null && !switchingEpisode && hadFrames &&
+            shouldOfferNextEpisode(it.position, it.duration, availableSkips)
     }
     val skipAction = activeSkip?.takeUnless { it.type == SkipType.Outro && showNext }
-    val timedAction = if (!switchingEpisode && !awaitingResumePlay && failure == null && seekDisplayMs == null && scrub == null) {
+    val timedAction = if (hadFrames && !state.pictureHeld && !switchingEpisode && !awaitingResumePlay && failure == null && seekDisplayMs == null && scrub == null) {
         if (skipAction != null) skipAction to null
         else playableNext?.takeIf { showNext }?.let { null to it }
     } else null
@@ -362,6 +389,7 @@ internal fun PlaybackScreen(
                 episode = snapshotItem.playbackEpisode,
                 episodeTitle = ep?.name,
                 episodePosterUrl = ep?.posterUrl,
+                episodePosterHeaders = ep?.headers.orEmpty(),
                 stream = snapshotStream,
             ),
             episodeProgressParentUrl = launch.episodeProgressParentUrl,
@@ -399,6 +427,7 @@ internal fun PlaybackScreen(
         openGeneration++
         endProgress.reset()
         val generation = openGeneration
+        if (sourceSwitchPosition != null) sourceSwitchOpenGeneration = generation
         scrub = null
         endedCardVisible = false
         failure = null
@@ -423,9 +452,9 @@ internal fun PlaybackScreen(
         val metered = context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered != false
         val quality = if (metered) settings.mobileQuality else settings.wifiQuality
         autoQualityCap = preferredAdaptiveHeight(adaptiveRecoveryCap, quality)
-        val adaptiveMaxHeight = qualityPick ?: autoQualityCap
+        val adaptiveMaxHeight = if (activeStream.appLocalMedia) Int.MAX_VALUE else qualityPick ?: autoQualityCap
         openedQualityCap = adaptiveMaxHeight
-        val bufferPlan = if (live || useMedia3) null else networkBufferPlan(
+        val bufferPlan = if (live || useMedia3 || activeStream.appLocalMedia) null else networkBufferPlan(
             context = context,
             stream = activeStream,
             measuredRuntimeMs = history.progressFor(currentItem)?.duration,
@@ -480,7 +509,7 @@ internal fun PlaybackScreen(
                 // VLC 3 accepts User-Agent and Referer only. Preserve other source headers on media requests.
                 if (useMedia3) source.url else {
                     if (relay == null && needsDirectPlaybackRelay(source)) {
-                        relay = runCatching { source to LocalPlaybackRelay(context, source, cacheSegments = !live) }.getOrNull()
+                        relay = runCatching { source to LocalPlaybackRelay(context, source, cacheSegments = !live && source !in bypassedRelaySources) }.getOrNull()
                     }
                     relay?.second?.url ?: source.url
                 }
@@ -491,7 +520,7 @@ internal fun PlaybackScreen(
                 else if (source.url.toHttpUrlOrNull() != null) source.headers.withDefaultMediaUserAgent()
                 else source.headers,
                 options = options,
-                start = if (live) 0L else startMs,
+                start = if (live || sourceChecks[activeSourceIndex] == SourceReachability.NoRanges) 0L else startMs,
                 keepPicture = keepPicture,
                 live = live,
                 useMedia3 = useMedia3,
@@ -528,20 +557,42 @@ internal fun PlaybackScreen(
         }
     }
 
-    fun switchSource(index: Int, keepPicture: Boolean = true) {
+    fun switchSource(index: Int, keepPicture: Boolean = true, manual: Boolean = false) {
         if (switchingEpisode || index !in candidates.indices) return
         episodeRetry = null
         skippedFinding = true
         controlsVisible = true
-        val pos = player.state.value.position.takeIf { it > 0 } ?: resumeTargetMs
+        val pos = sourceSwitchPosition ?: player.state.value.position.takeIf { it > 0 } ?: resumeTargetMs
+        if (manual) {
+            sessionReopens = 0
+            triedSources.clear()
+        }
         resumeTargetMs = pos
+        val next = candidates[index]
+        val capture = manual && keepPicture && sourceSwitchPosition == null && activeStream.playbackLicense() == null
+        if (manual || sourceSwitchPosition != null) {
+            sourceSwitchPosition = if (isLiveSource(currentItem, next.url)) 0L else pos
+            sourceSwitchOpenGeneration = openGeneration + 1
+        }
         activeSourceIndex = index
-        activeStream = candidates[index]
+        activeStream = next
         torrentFileOverride = null
         triedSources.add(index)
         sameSourceRetries = 0
         recoveryLabel = null
-        scope.launch { openCurrentStream(pos, keepPicture = keepPicture) }
+        sourceSwitch?.cancel()
+        sourceSwitch = scope.launch {
+            if (capture) {
+                heldSwitchFrame = try {
+                    kotlinx.coroutines.withTimeoutOrNull(400L) { player.captureSwitchFrame() }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            openCurrentStream(pos, keepPicture = keepPicture || heldSwitchFrame != null)
+        }
     }
 
     fun stopScrobble() {
@@ -555,6 +606,9 @@ internal fun PlaybackScreen(
 
     fun switchEpisode(target: MediaEpisode) {
         if (launch.resolveEpisodeSources == null || switchingEpisode || target.url.isBlank()) return
+        sourceSwitch?.cancel()
+        sourceSwitchPosition = null
+        heldSwitchFrame = null
         persist()
         val nextItem = episodeMediaItem(currentItem, target)
         skippedFinding = true
@@ -655,8 +709,8 @@ internal fun PlaybackScreen(
         }
     }
 
-    suspend fun triggerRecovery(reason: String, keepPicture: Boolean, resumeAtMs: Long? = null, checkSource: Boolean = false) {
-        if (torrentOpening || recovering || switchingEpisode || endedCardVisible || episodeRetry != null) return
+    suspend fun recoverPlayback(reason: String, keepPicture: Boolean, resumeAtMs: Long?, checkSource: Boolean) {
+        if (sourceSwitch?.isActive == true || torrentOpening || recovering || switchingEpisode || endedCardVisible || episodeRetry != null) return
         val playback = player.state.value
         if (!isLive && hadFrames && endProgress.hasReachedEnd(playback.position, playback.duration)) {
             finishPlayback()
@@ -665,7 +719,7 @@ internal fun PlaybackScreen(
         diagnostics?.recovery(activeSourceIndex, sameSourceRetries)
         recovering = true
         try {
-            val pos = resumeAtMs ?: player.state.value.position.takeIf { it > 0 } ?: resumeTargetMs
+            val pos = sourceSwitchPosition ?: resumeAtMs ?: player.state.value.position.takeIf { it > 0 } ?: resumeTargetMs
             val generation = openGeneration
             val stream = activeStream
             val engineHttpStatus = if (checkSource) player.httpFailureStatus() else null
@@ -675,7 +729,31 @@ internal fun PlaybackScreen(
                 recoveryLabel = null
                 return
             }
-            val check = if (sameSourceRetries == 0 && checkSource) {
+            val tryVlc = !hadFrames && player.usesMedia3 && allowVlcFallback &&
+                stream.isUnencrypted() && engineHttpStatus !in setOf(401, 403, 404, 410) && stream.url !in preferVlc
+            if (tryVlc) {
+                preferVlc.add(stream.url)
+                sessionReopens++
+                skippedFinding = true
+                recoveryLabel = "Opening with VLC…"
+                openCurrentStream(pos, keepPicture = false)
+                recoveryLabel = null
+                return
+            }
+            if (stream.appLocalMedia) {
+                failure = if (hadFrames) reason else "Couldn't open this downloaded file."
+                recoveryLabel = null
+                return
+            }
+            val cachedRelay = relay?.takeIf { it.first == stream && it.second.usesSegmentCache }
+            if (!player.usesMedia3 && !isLive && cachedRelay != null && bypassedRelaySources.add(stream)) {
+                cachedRelay.second.close()
+                relay = null
+                openCurrentStream(pos, keepPicture = keepPicture && hadFrames)
+                return
+            }
+            val check = if (sameSourceRetries == 0 && checkSource &&
+                !(launch.selectedSourceOnly && !hadFrames && engineHttpStatus != null)) {
                 recoveryLabel = "Checking source…"
                 PlaybackSourceChecker.check(stream).also {
                     diagnostics?.checked(it)
@@ -685,7 +763,7 @@ internal fun PlaybackScreen(
             } else null
             val rejectedStatus = (engineHttpStatus ?: check?.status) in setOf(401, 403, 404, 410)
             val refresh = launch.refreshSources
-            if (refresh != null && rejectedStatus && check?.access == null && !isLive &&
+            if (refresh != null && (rejectedStatus || launch.retrySavedSourceOnFailure && stream == launch.stream) && check?.access == null && !isLive &&
                 !stream.appLocalMedia && stream.isUnencrypted() && !isTorrentAddress(stream.url) &&
                 refreshedItems.add(currentItem.url)
             ) {
@@ -722,14 +800,20 @@ internal fun PlaybackScreen(
                 }
                 recoveryLabel = null
             }
-            val nextIdx = nextFailoverIndex(activeSourceIndex, candidates.size, triedSources)
+            val noRanges = sourceChecks[activeSourceIndex] == SourceReachability.NoRanges
+            val cannotResume = !isLive && pos > 0L && (noRanges || hadFrames && !playback.isSeekable)
+            val unsuitable = if (pos > 0L && !isLive) sourceChecks.filterValues { it == SourceReachability.NoRanges }.keys else emptySet()
+            val pinned = launch.selectedSourceOnly && currentItem.url == launch.item.url
+            val nextIdx = if (pinned) null else nextFailoverIndex(activeSourceIndex, candidates.size, triedSources + unsuitable)
             val invalidLicense = stream.playbackLicense() != null &&
                 reason in setOf("ERROR_CODE_DRM_DEVICE_REVOKED", "ERROR_CODE_DRM_CONTENT_ERROR", "ERROR_CODE_DRM_SCHEME_UNSUPPORTED")
             val invalidSource = invalidLicense || rejectedStatus ||
                 check?.reachability == SourceReachability.NotVideo || check?.kind == SourceCheckClass.Gone
             val retryAfterMs = check?.retryAfterMs ?: 0L
-            val preferNextSource = nextIdx != null && retryAfterMs > 15_000L
-            if (!invalidSource && !preferNextSource && sameSourceRetries < RECOVERY_BACKOFF_MS.size) {
+            val failedVlcStartup = !hadFrames && !player.usesMedia3 && stream.url in preferVlc
+            val preferNextSource = nextIdx != null && (retryAfterMs > 15_000L || failedVlcStartup || cannotResume)
+            val retryLimit = if (pinned && !hadFrames) 1 else RECOVERY_BACKOFF_MS.size
+            if (!invalidSource && !preferNextSource && sameSourceRetries < retryLimit) {
                 val delayMs = maxOf(RECOVERY_BACKOFF_MS[sameSourceRetries], retryAfterMs.coerceAtMost(15_000L))
                 sameSourceRetries++
                 sessionReopens++
@@ -743,9 +827,14 @@ internal fun PlaybackScreen(
                 } else if (!player.usesMedia3 && !isLive && sameSourceRetries == 1 && relay == null &&
                     (canRelayDirectSource(stream) || canRelayAdaptiveSource(stream)) &&
                     check?.reachability in setOf(SourceReachability.Reached, SourceReachability.NoRanges)) {
-                    relay = runCatching { stream to LocalPlaybackRelay(context, stream, cacheSegments = !isLive) }.getOrNull()
+                    relay = runCatching { stream to LocalPlaybackRelay(context, stream, cacheSegments = !isLive && stream !in bypassedRelaySources) }.getOrNull()
                 }
-                openCurrentStream(if (isLive) 0L else pos, keepPicture = keepPicture && hadFrames)
+                if (cannotResume) {
+                    sourceSwitchPosition = null
+                    heldSwitchFrame = null
+                    gestureStatus.show("Seeking isn't available on this source. Restarting playback.")
+                }
+                openCurrentStream(if (isLive || cannotResume) 0L else pos, keepPicture = keepPicture && hadFrames && !cannotResume)
                 recoveryLabel = null
             } else {
                 failedSources = failedSources + activeSourceIndex
@@ -756,7 +845,7 @@ internal fun PlaybackScreen(
                     delay(400)
                     if (generation != openGeneration || stream != activeStream || switchingEpisode) return
                     switchSource(nextIdx, keepPicture = false)
-                } else if (launch.additionalSources != null && !extraSourcesRequested && currentItem.url == launch.item.url) {
+                } else if ((launch.additionalSources != null || launch.streamAdditionalSources != null) && !extraSourcesRequested && currentItem.url == launch.item.url) {
                     extraSourcesRequested = true
                     failure = reason
                     recoveryLabel = null
@@ -776,6 +865,21 @@ internal fun PlaybackScreen(
             }
         } finally {
             recovering = false
+        }
+    }
+
+    var recoveryJob by remember(launch) { mutableStateOf<Job?>(null) }
+    fun triggerRecovery(reason: String, keepPicture: Boolean, resumeAtMs: Long? = null, checkSource: Boolean = false) {
+        if (recoveryJob?.isActive == true) return
+        val generation = openGeneration
+        val stream = activeStream
+        recoveryJob = scope.launch {
+            // State observers are restarted when the engine or open generation changes.
+            // Own the operation in the player scope so the retry can finish opening.
+            sourceSwitch?.join()
+            if (generation == openGeneration && stream == activeStream && failure == null) {
+                recoverPlayback(reason, keepPicture, resumeAtMs, checkSource)
+            }
         }
     }
 
@@ -812,6 +916,49 @@ internal fun PlaybackScreen(
 
     val activity = remember(context) { context.findActivity() }
     val lifecycle = (activity as? androidx.lifecycle.LifecycleOwner)?.lifecycle
+    val lifecycleState = lifecycle?.currentStateFlow?.collectAsState()?.value
+    val foreground = lifecycleState?.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) != false
+    var titleStarted by remember(currentItem.url) { mutableStateOf(false) }
+    LaunchedEffect(hadFrames, currentItem.url) { if (hadFrames) titleStarted = true }
+    val advisoryParent = currentItem.parentPlaybackUrl
+    val advisoryId = sequenceOf(currentItem.imdbId, currentItem.syncData["imdb"],
+        currentItem.syncData["imdbId"], currentItem.syncData["imdb_id"])
+        .filterNotNull().map(String::trim).firstOrNull { it.matches(Regex("tt[0-9]+")) }
+    val providerRating = currentItem.contentRating?.takeIf(String::isNotBlank)
+    val advisoryLines by produceState(emptyList<String>(), advisoryId, advisoryParent, providerRating) {
+        value = emptyList()
+        if (currentItem.kind == MediaKind.livestream) return@produceState
+        val apiKey = if (currentItem.syncData["nuvoraDiscovery"] == "nuvio") settings.nuvioTmdbKey else settings.tmdbKey
+        val metadata = try {
+            kotlinx.coroutines.withTimeoutOrNull(6_000) {
+                artwork.playbackAdvisoryMetadata(
+                    currentItem.copy(imdbId = advisoryId, contentRating = providerRating),
+                    settings.exploreLanguage, apiKey,
+                )
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        val guide = PlaybackAdvisories.forTitle(metadata?.first ?: advisoryId)
+        value = (listOfNotNull(metadata?.second ?: providerRating) + guide).distinct()
+    }
+    var advisoryDismissed by remember(currentItem.url) { mutableStateOf(false) }
+    var revealedAdvisories by remember(currentItem.url) { mutableIntStateOf(0) }
+    val showAdvisory = titleStarted && !advisoryDismissed && advisoryLines.isNotEmpty() && foreground
+    LaunchedEffect(showAdvisory, advisoryLines, currentItem.url) {
+        if (showAdvisory) {
+            revealedAdvisories = 0
+            delay(240)
+            repeat(advisoryLines.size) {
+                delay(155)
+                revealedAdvisories = it + 1
+            }
+            delay(4_250)
+            advisoryDismissed = true
+        }
+    }
     val released = remember(player) { java.util.concurrent.atomic.AtomicBoolean() }
     val releasePlayback by rememberUpdatedState<(Boolean) -> Unit> { backgrounded ->
         if (released.compareAndSet(false, true)) {
@@ -832,6 +979,7 @@ internal fun PlaybackScreen(
                 startAudioDelayUs = desiredAudioDelay,
                 startVolume = latest.volume,
                 additionalSources = launch.additionalSources.takeIf { currentItem.url == launch.item.url },
+                streamAdditionalSources = launch.streamAdditionalSources.takeIf { currentItem.url == launch.item.url },
             ))
             persist()
             stopScrobble()
@@ -848,13 +996,33 @@ internal fun PlaybackScreen(
         }
     }
     DisposableEffect(player, lifecycle) {
+        var backgroundRelease: Job? = null
+        var resumeInPlace = false
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP && activity?.isInPictureInPictureMode != true) {
-                releasePlayback(true)
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
+                    if (activity?.isInPictureInPictureMode != true && backgroundRelease == null) {
+                        resumeInPlace = player.state.value.state in setOf("playing", "buffering")
+                        backgroundRelease = scope.launch {
+                            player.pause()
+                            delay(60_000)
+                            releasePlayback(true)
+                        }
+                    }
+                }
+                androidx.lifecycle.Lifecycle.Event.ON_START -> {
+                    val stillOpen = backgroundRelease != null && !released.get()
+                    backgroundRelease?.cancel()
+                    backgroundRelease = null
+                    if (stillOpen && resumeInPlace) scope.launch { player.play() }
+                    resumeInPlace = false
+                }
+                else -> Unit
             }
         }
         lifecycle?.addObserver(observer)
         onDispose {
+            backgroundRelease?.cancel()
             lifecycle?.removeObserver(observer)
             releasePlayback(lifecycle?.currentState?.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) == false)
         }
@@ -993,7 +1161,7 @@ internal fun PlaybackScreen(
 
     // Track refresh + preference enforcement
     LaunchedEffect(
-        player, openGeneration, state.trackRevision, state.state, state.subtitleTrack,
+        player, openGeneration, state.trackRevision, state.state, state.subtitleTrack, seekDisplayMs == null,
         selectedSidecar, sidecarTimeline != null, subtitleExplicitOff, hadFrames,
         settings.audioLanguage, settings.subtitleLanguage, settings.subtitlesOff,
     ) {
@@ -1017,9 +1185,16 @@ internal fun PlaybackScreen(
 
             val audioMemory = rememberedAudio
             val activeAudio = player.state.value.audioTrack
-            val targetAudio = if (audioMemory != null) findRememberedTrack(audio, audioMemory)?.first
-                else preferredAudioTrack(audio, settings.audioLanguage, activeAudio)
-            if (targetAudio != null && targetAudio != activeAudio) player.setAudioTrack(targetAudio)
+            val targetAudio = audioMemory?.let { findRememberedTrack(audio, it)?.first }
+                ?: preferredAudioTrack(audio, settings.audioLanguage, activeAudio)
+                ?: audio.firstOrNull { it.first >= 0 }?.first?.takeIf { activeAudio < 0 }
+            if (targetAudio != null && targetAudio != activeAudio) {
+                player.setAudioTrack(targetAudio)
+                if (!player.usesMedia3 && seekDisplayMs == null) {
+                    delay(500)
+                    if (generation == openGeneration && player.state.value.audioTrack < 0) player.setAudioTrack(targetAudio)
+                }
+            }
             if (generation != openGeneration) return@LaunchedEffect
 
             val activeSubtitle = player.state.value.subtitleTrack
@@ -1049,21 +1224,57 @@ internal fun PlaybackScreen(
 
     // Track whether source has produced frames & resume position
     val onPicture by rememberUpdatedState<(Long) -> Unit>({ position ->
-        if (torrentOpening) return@rememberUpdatedState
+        if (torrentOpening || sourceSwitchPosition != null && openGeneration < sourceSwitchOpenGeneration) return@rememberUpdatedState
         if (!hadFrames) {
             hadFrames = true
             displayedEpisode = true
             diagnostics?.firstPicture(activeSourceIndex)
+            if (activeSourceIndex !in playedSources) onSourcePlayed(activeStream)
             playedSources = playedSources + activeSourceIndex
             recoveryLabel = null
         }
-        if (position > 0) resumeTargetMs = position
+        val target = sourceSwitchPosition
+        if (target != null && player.state.value.state == "playing" && !player.state.value.pictureHeld &&
+            (target == 0L || position >= target - 350L)) {
+            sourceSwitchPosition = null
+            heldSwitchFrame = null
+        }
+        if (position > 0 && sourceSwitchPosition == null) resumeTargetMs = position
     })
+    LaunchedEffect(failure) {
+        if (failure != null) {
+            sourceSwitchPosition = null
+            heldSwitchFrame = null
+        }
+    }
     LaunchedEffect(player, openGeneration) {
         player.state.collect { latest ->
             if ((!hadFrames && player.hasRenderedAdaptiveFrame) || (hadFrames && latest.state == "playing")) {
                 onPicture(latest.position)
             }
+        }
+    }
+
+    LaunchedEffect(player, openGeneration, hadFrames, sourceSwitchPosition) {
+        val target = sourceSwitchPosition?.takeIf { it > 0 } ?: return@LaunchedEffect
+        if (!hadFrames || openGeneration < sourceSwitchOpenGeneration) return@LaunchedEffect
+        delay(1_200L)
+        val current = player.state.value
+        if (current.position >= target - 350L) return@LaunchedEffect
+        if (sourceChecks[activeSourceIndex] == SourceReachability.NoRanges ||
+            current.state in setOf("playing", "paused") && !current.isSeekable) {
+            sourceSwitchPosition = null
+            heldSwitchFrame = null
+            gestureStatus.show("This source plays from the beginning because it can't seek.")
+            return@LaunchedEffect
+        }
+        val reached = kotlinx.coroutines.withTimeoutOrNull(8_000L) {
+            player.state.first { it.position >= target - 350L }
+        }
+        if (reached == null && sourceSwitchPosition == target && failure == null) {
+            sourceSwitchPosition = null
+            heldSwitchFrame = null
+            gestureStatus.show("Couldn't resume at the saved position on this source.")
         }
     }
 
@@ -1184,7 +1395,18 @@ internal fun PlaybackScreen(
                     decodedVideo = stats?.decodedVideo ?: 0,
                     decodedAudio = stats?.decodedAudio ?: 0,
                 )
-                if (firstFrameWatch.timedOut()) {
+                val earlyFallback = media3 && allowVlcFallback && activeStream.isUnencrypted() &&
+                    !isTorrentAddress(activeStream.url) && !recovering
+                val alternateAfterVlc = !media3 && activeStream.url in preferVlc &&
+                    nextFailoverIndex(activeSourceIndex, candidates.size, triedSources) != null
+                if (firstFrameWatch.timedOut(
+                    idleLimitMs = when {
+                        earlyFallback -> 8_000L
+                        alternateAfterVlc -> 12_000L
+                        else -> 30_000L
+                    },
+                    totalLimitMs = if (earlyFallback || alternateAfterVlc) 20_000L else 60_000L,
+                )) {
                     triggerRecovery("Source timed out before starting", keepPicture = false, checkSource = true)
                 }
                 continue
@@ -1250,13 +1472,11 @@ internal fun PlaybackScreen(
                 )
                 if (action == StallAction.Nudge && !media3 && liveSeekJob?.isActive != true) {
                     lastStallAction = StallAction.Nudge
-                    runCatching {
-                        if (!isLive) player.seekTo(snap.position)
-                        player.play()
-                    }
+                    runCatching { player.play() }
                 } else if (action == StallAction.Recover) {
                     lastStallAction = StallAction.Recover
-                    triggerRecovery("Playback stalled", keepPicture = true)
+                    triggerRecovery("Playback stalled", keepPicture = true,
+                        checkSource = !isLive && !adaptive && activeStream.url.toHttpUrlOrNull() != null)
                 }
             }
         }
@@ -1378,12 +1598,17 @@ internal fun PlaybackScreen(
         }
     }
 
+    val seekCommands = remember(player) { kotlinx.coroutines.channels.Channel<Pair<Int, Long>>(kotlinx.coroutines.channels.Channel.CONFLATED) }
     fun seekTo(targetMs: Long) {
         if (switchingEpisode) return
         val latest = player.state.value
         diagnostics?.seek(targetMs)
         if (liveSource || latest.isLive) {
             LiveWindow.from(latest, activeManifestInfo.value?.segmentMs)?.step(targetMs - latest.position)?.let { seekLive(it) }
+            return
+        }
+        if (!latest.isSeekable || sourceChecks[activeSourceIndex] == SourceReachability.NoRanges) {
+            gestureStatus.show("Seeking isn't available on this source.")
             return
         }
         val clamped = if (latest.duration > 0) targetMs.coerceIn(0L, latest.duration) else targetMs.coerceAtLeast(0L)
@@ -1397,14 +1622,42 @@ internal fun PlaybackScreen(
         if (torrentTarget != null && kotlin.math.abs(clamped - latest.position) >= 30_000L) {
             torrentWarmJob = scope.launch { torrent.warmSeek(torrentTarget, clamped, latest.duration) }
         }
-        command { player.seekTo(clamped) }
+        val generation = openGeneration
+        seekCommands.trySend(generation to clamped)
+    }
+    LaunchedEffect(player) {
+        for (first in seekCommands) {
+            delay(70)
+            val (generation, position) = seekCommands.tryReceive().getOrNull() ?: first
+            if (generation != openGeneration || switchingEpisode || !player.state.value.isSeekable ||
+                sourceChecks[activeSourceIndex] == SourceReachability.NoRanges) continue
+            try {
+                player.seekTo(position)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                seekDisplayMs = null
+            }
+        }
     }
     LaunchedEffect(seekDisplayMs, lastSeekAtMs) {
         val target = seekDisplayMs ?: return@LaunchedEffect
-        kotlinx.coroutines.withTimeoutOrNull(6_000L) {
+        val reached = kotlinx.coroutines.withTimeoutOrNull(6_000L) {
             player.state.first { sample -> kotlin.math.abs(sample.position - target) <= 1_500L }
         }
-        seekDisplayMs = null
+        if (reached == null) {
+            val generation = openGeneration
+            val stream = activeStream
+            val index = activeSourceIndex
+            if (stream.adaptiveMimeType() == null && stream.url.toHttpUrlOrNull() != null &&
+                sourceChecks[index] == null &&
+                PlaybackSourceChecker.check(stream)?.reachability == SourceReachability.NoRanges &&
+                generation == openGeneration && stream == activeStream) {
+                sourceChecks = sourceChecks + (index to SourceReachability.NoRanges)
+                gestureStatus.show("Seeking isn't available on this source.")
+            }
+        }
+        if (seekDisplayMs == target) seekDisplayMs = null
     }
 
     LaunchedEffect(player, launch) {
@@ -1497,7 +1750,7 @@ internal fun PlaybackScreen(
             else -> player.play()
         }
     }
-    val finding = !displayedEpisode && !awaitingResumePlay && !skippedFinding &&
+    val finding = !activeStream.appLocalMedia && !displayedEpisode && !awaitingResumePlay && !skippedFinding &&
         ((!hadFrames && state.state != "paused") || switchingEpisode) && state.state != "ended" &&
         failure == null && !endedCardVisible && panelTab == null
     var pauseDetailsDismissed by remember(state.state, currentItem.url) { mutableStateOf(false) }
@@ -1557,7 +1810,7 @@ internal fun PlaybackScreen(
 
     Box(
         Modifier.fillMaxSize().background(PlayerDebugFlags.screenBackdrop)
-            .then(if (!inPip && (torrentOpening || keepsScreenOnForPlayback(state.state))) Modifier.keepScreenOn() else Modifier)
+            .then(if (foreground && !inPip && (torrentOpening || keepsScreenOnForPlayback(state.state))) Modifier.keepScreenOn() else Modifier)
             .focusRequester(playerFocus)
             .pointerInput(Unit) {
                 awaitEachGesture {
@@ -1644,6 +1897,10 @@ internal fun PlaybackScreen(
             .focusable(remote && panelTab == null),
     ) {
         AndroidView(factory = { player.view }, modifier = Modifier.fillMaxSize().background(PlayerDebugFlags.rendererBackdrop))
+        heldSwitchFrame?.let { frame ->
+            Image(frame.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.FillBounds)
+        }
         sidecarTimeline?.let { timeline ->
             val controlInset = if (controlsVisible && !controlsLocked && !endedCardVisible && !inPip) {
                 with(density) { bottomControlsHeight.toDp() }
@@ -1688,10 +1945,10 @@ internal fun PlaybackScreen(
         gestureStatus.Overlay(when {
             debridOpening -> "Checking debrid availability…"
             torrentOpening -> "Loading torrent metadata…"
-            else -> recoveryLabel
+            else -> if (sourceSwitchPosition != null || sourceSwitch?.isActive == true) null else recoveryLabel
         }, Modifier.fillMaxSize())
 
-        val loadingPlayback = failure == null && panelTab == null && (switchingEpisode ||
+        val loadingPlayback = failure == null && panelTab == null && (sourceSwitchPosition != null || switchingEpisode ||
             !awaitingResumePlay && !endedCardVisible && recoveryLabel == null && !torrentOpening &&
                 (state.state == "opening" || state.state == "buffering" ||
                     skippedFinding && !hadFrames && state.state !in setOf("paused", "ended")))
@@ -1710,9 +1967,32 @@ internal fun PlaybackScreen(
             }
         }
 
+        val advisoryInHeader = showAdvisory && panelTab == null && failure == null &&
+            !showPauseDetails && !showResumeHint && !controlsLocked
+        androidx.compose.animation.AnimatedVisibility(
+            visible = advisoryInHeader,
+            modifier = Modifier.align(Alignment.TopStart),
+            enter = androidx.compose.animation.fadeIn(),
+            exit = androidx.compose.animation.fadeOut(),
+        ) {
+            Box(Modifier.statusBarsPadding().padding(start = if (remote) 18.dp else 12.dp, top = 10.dp)) {
+                    Column(Modifier.heightIn(min = 48.dp).padding(end = 12.dp, top = 10.dp, bottom = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
+                        Box(Modifier.width(30.dp).height(2.dp).background(MaterialTheme.colorScheme.primary))
+                        advisoryLines.forEachIndexed { index, text ->
+                            androidx.compose.animation.AnimatedVisibility(index < revealedAdvisories,
+                                enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.slideInHorizontally { -it / 5 },
+                                exit = androidx.compose.animation.fadeOut()) {
+                                Text(text, color = Color.White, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+
+                    }
+            }
+        }
         // Top Bar
         androidx.compose.animation.AnimatedVisibility(
-            visible = (controlsVisible || endedCardVisible || failure != null) && !showPauseDetails && !controlsLocked && panelTab == null,
+            visible = !advisoryInHeader && (controlsVisible || endedCardVisible || failure != null) && !showPauseDetails && !controlsLocked && panelTab == null,
             modifier = Modifier.align(Alignment.TopCenter),
             enter = androidx.compose.animation.fadeIn(),
             exit = androidx.compose.animation.fadeOut(),
@@ -1748,6 +2028,8 @@ internal fun PlaybackScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (hadFrames) StreamFormatBadges(activeStream, artwork, playerHeader = true,
+                        decodedHeight = state.videoHeight.takeIf { it > 0 })
                 }
                 if (remote && hasEpisodePanel) {
                     TvPlayerAction(R.drawable.ic_player_episodes, appStringResource(R.string.ui_episodes),
@@ -1807,7 +2089,7 @@ internal fun PlaybackScreen(
         val playbackFailure = failure
         if (playbackFailure != null && panelTab == null && !inPip) {
             val needsVerification = verificationNotice != null
-            val hasOtherSources = candidates.size > 1 || launch.additionalSources != null
+            val hasOtherSources = candidates.size > 1 || (launch.additionalSources != null || launch.streamAdditionalSources != null)
             PlayerFailureMessage(
                 message = playbackFailure,
                 actionLabel = appStringResource(if (needsVerification) R.string.app_text_verification else R.string.setup_retry),
@@ -1833,21 +2115,35 @@ internal fun PlaybackScreen(
             exit = androidx.compose.animation.fadeOut(),
         ) {
             val transport = if (remote) Modifier.focusRequester(tvActionFocus).focusRestorer(playPauseFocus) else Modifier
+            val transportStep = if (remote) settings.seekSeconds else 10
             PlayerTransport(
                 playing = state.state == "playing",
-                seekSeconds = settings.seekSeconds,
+                seekSeconds = transportStep,
                 canSeek = canSeek,
                 remote = remote,
                 focus = playPauseFocus,
                 loading = loadingPlayback,
                 rewind = {
-                    seekTo(player.state.value.position - settings.seekSeconds * 1000L)
-                    gestureStatus.showSeek(-settings.seekSeconds.toLong(), left = true)
+                    seekTo((seekDisplayMs ?: player.state.value.position) - transportStep * 1000L)
+                    gestureStatus.showSeek(-transportStep.toLong(), left = true)
                 },
                 toggle = ::togglePlayback,
                 forward = {
-                    seekTo(player.state.value.position + settings.seekSeconds * 1000L)
-                    gestureStatus.showSeek(settings.seekSeconds.toLong(), left = false)
+                    seekTo((seekDisplayMs ?: player.state.value.position) + transportStep * 1000L)
+                    gestureStatus.showSeek(transportStep.toLong(), left = false)
+                },
+                holdSeek = if (remote || liveSource) null else { direction ->
+                    val latest = player.state.value
+                    if (latest.duration > 0 && latest.isSeekable && !latest.isLive) {
+                        val base = scrub?.let { (it * latest.duration).toLong() }
+                            ?: seekDisplayMs ?: latest.position
+                        val target = (base + direction * 10_000L).coerceIn(0L, latest.duration)
+                        scrub = target.toFloat() / latest.duration
+                    }
+                },
+                finishHold = { commit ->
+                    if (commit) scrub?.let { seekTo((it * player.state.value.duration).toLong()) }
+                    scrub = null
                 },
                 modifier = transport,
                 controlModifier = if (remote) Modifier.focusProperties {
@@ -1877,6 +2173,10 @@ internal fun PlaybackScreen(
                     ),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                if (hadFrames && !isLive && !canSeek) {
+                    Text("Seeking isn't available on this source.", color = Color.White.copy(alpha = .8f),
+                        style = MaterialTheme.typography.labelMedium)
+                }
                 PlayerSeekControls(
                     snapshot = nativeSnapshot,
                     isLive = isLive,
@@ -1972,7 +2272,8 @@ internal fun PlaybackScreen(
                     episodes = episodes, currentEpisode = currentEpisode,
                 ),
                 playbackState = state,
-                onFindMoreSources = if (launch.additionalSources != null && !extraSourcesRequested) ({ extraSourcesRequested = true }) else null,
+                loadingAdditionalSources = loadingAdditionalSources,
+                onFindMoreSources = if ((launch.additionalSources != null || launch.streamAdditionalSources != null) && !extraSourcesRequested) ({ extraSourcesRequested = true }) else null,
                 onPickQuality = { height ->
                     if (height == qualityPick) closePanel()
                     else {
@@ -1984,6 +2285,7 @@ internal fun PlaybackScreen(
                 audioTracks = audioTracks,
                 subtitleTracks = subtitleTracks,
                 sidecarTracks = sourceSidecars + manualSidecars,
+                activeStream = activeStream,
                 selectedSidecar = selectedSidecar,
                 sidecarLoading = sidecarLoading,
                 onPickSidecar = ::selectSidecar,
@@ -1996,7 +2298,7 @@ internal fun PlaybackScreen(
                     if (idx == activeSourceIndex && failure == null) closePanel()
                     else {
                         closePanel(resumePlayback = false)
-                        switchSource(idx, keepPicture = true)
+                        switchSource(idx, keepPicture = true, manual = true)
                     }
                 },
                 onPickAudio = { id ->
@@ -2096,7 +2398,7 @@ internal fun PlaybackScreen(
                             repeat(5) { index ->
                                 val point = volumeMinimum + (maximum - volumeMinimum) * index / 4.0
                                 val preset = ((point / 5).roundToInt() * 5).coerceIn(volumeMinimum, maximum)
-                                TextButton(onClick = { changeVolume(preset) }, contentPadding = PaddingValues(4.dp)) {
+                                DialogActionButton(onClick = { changeVolume(preset) }, contentPadding = PaddingValues(4.dp)) {
                                     Text("$preset%")
                                 }
                             }
@@ -2104,7 +2406,7 @@ internal fun PlaybackScreen(
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = ::closeVolume) { Text(appStringResource(R.string.nuvora_close)) } },
+            confirmButton = { DialogActionButton(onClick = ::closeVolume) { Text(appStringResource(R.string.nuvora_close)) } },
         )
     }
 
@@ -2155,7 +2457,8 @@ private fun PlayerSeekControls(
         } else if (isLive) {
             Text(appStringResource(R.string.ui_player_is_live), color = Color.White, style = MaterialTheme.typography.bodySmall)
         } else {
-            Text(formatClock(displayPos), color = Color.White, style = MaterialTheme.typography.bodySmall)
+            Text(formatClock(displayPos), modifier = Modifier.width(if (state.duration >= 3_600_000L) 64.dp else 42.dp),
+                color = Color.White, style = MaterialTheme.typography.bodySmall, maxLines = 1)
         }
         val fraction = scrub ?: liveWindow?.fraction
             ?: if (state.duration > 0) (displayPos.toDouble() / state.duration).toFloat() else 0f
@@ -2165,10 +2468,22 @@ private fun PlayerSeekControls(
             val seekState = remember(range) { SliderState(displayedFraction, 0, range) }
             var sliderFocused by remember { mutableStateOf(false) }
             var remoteTarget by remember { mutableStateOf<Long?>(null) }
-            SideEffect { seekState.value = displayedFraction }
+            var dragging by remember(seekState) { mutableStateOf(false) }
+            val setScrub by rememberUpdatedState(updateScrub)
+            DisposableEffect(seekState, canSeek) {
+                onDispose {
+                    if (dragging || remoteTarget != null) {
+                        dragging = false
+                        remoteTarget = null
+                        setScrub(null)
+                    }
+                }
+            }
+            SideEffect { if (!dragging) seekState.value = displayedFraction }
             Slider(
                 state = seekState,
                 onValueChange = {
+                    dragging = true
                     seekState.value = it
                     updateScrub(it)
                 },
@@ -2177,6 +2492,7 @@ private fun PlayerSeekControls(
                     val target = seekState.value
                     if (liveWindow != null) seekLive(liveWindow.clamp(target), false)
                     else seekTo((target * state.duration).toLong())
+                    dragging = false
                     updateScrub(null)
                 },
                 thumb = {
@@ -2216,7 +2532,9 @@ private fun PlayerSeekControls(
         if (!isLive) {
             val endTime = if (showRemaining) "−${formatClock((state.duration - displayPos).coerceAtLeast(0L))}"
                 else formatClock(state.duration)
-            TextButton(onClick = toggleRemaining, modifier = Modifier.focusProperties { canFocus = !remote }) {
+            TextButton(onClick = toggleRemaining,
+                modifier = Modifier.width(if (state.duration >= 3_600_000L) 92.dp else 72.dp)
+                    .focusProperties { canFocus = !remote }) {
                 Text(endTime, color = Color.White, style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -2315,6 +2633,6 @@ internal fun StreamResult.playerSidecars(): List<SidecarTrack> {
             val headers = if (baseUrl == null || address.host == baseUrl.host &&
                 address.scheme == baseUrl.scheme && address.port == baseUrl.port) this.headers
                 else this.headers.filterKeys { it.equals("Referer", true) || it.equals("User-Agent", true) }
-            SidecarTrack(address.toString(), subtitle.label, subtitle.language, headers, fromSource = true)
+            SidecarTrack(address.toString(), subtitle.label, subtitle.language, headers + subtitle.headers, fromSource = true)
         }.distinctBy(SidecarTrack::url)
     }

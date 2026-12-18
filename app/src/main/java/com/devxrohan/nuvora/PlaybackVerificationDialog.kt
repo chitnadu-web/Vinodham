@@ -7,7 +7,6 @@ import android.os.SystemClock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -52,7 +51,7 @@ internal fun PlaybackVerificationDialog(notice: VerificationNotice, close: () ->
         },
         confirmButton = {
             val enabled = canCheck && !checking && notice.result !in setOf(VerificationResult.Blocked, VerificationResult.Ready)
-            TextButton(onClick = retry, enabled = enabled, modifier = Modifier.focusRequester(focus).tvFocusHighlight()) {
+            DialogActionButton(onClick = retry, enabled = enabled, modifier = Modifier.focusRequester(focus)) {
                 Text(appStringResource(R.string.app_text_check_source))
             }
             LaunchedEffect(tv, enabled) {
@@ -62,6 +61,6 @@ internal fun PlaybackVerificationDialog(notice: VerificationNotice, close: () ->
                 }
             }
         },
-        dismissButton = { TextButton(onClick = close, modifier = Modifier.tvFocusHighlight()) { Text(appStringResource(R.string.nuvora_close)) } },
+        dismissButton = { DialogActionButton(onClick = close) { Text(appStringResource(R.string.nuvora_close)) } },
     )
 }
