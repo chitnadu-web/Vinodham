@@ -136,7 +136,7 @@ internal fun CatalogSelector(label: String, open: () -> Unit) {
 @Composable
 internal fun ExploreCatalogSelector(mode: ExploreMode, pick: (ExploreMode) -> Unit, filters: (@Composable () -> Unit)? = null) {
     var choosing by remember { mutableStateOf(false) }
-    val choices = listOf(ExploreMode.movies to "TMDB", ExploreMode.anime to "Anime", ExploreMode.stremio to "Stremio")
+    val choices = listOf(ExploreMode.movies to "TMDB", ExploreMode.anime to "Anime", ExploreMode.stremio to "Stremio", ExploreMode.nuvio to "Nuvio")
     CatalogSelector(choices.first { it.first == mode }.second) { choosing = true }
     if (!choosing) return
     val content: @Composable () -> Unit = {
@@ -155,7 +155,7 @@ internal fun ExploreCatalogSelector(mode: ExploreMode, pick: (ExploreMode) -> Un
         }
     }
     if (usesTelevisionLayout()) AlertDialog(onDismissRequest = { choosing = false }, title = { Text(appStringResource(R.string.app_text_explore_catalog)) },
-        text = content, confirmButton = { TextButton(onClick = { choosing = false }) { Text(appStringResource(R.string.ui_setup_done)) } })
+        text = content, confirmButton = { DialogActionButton(onClick = { choosing = false }) { Text(appStringResource(R.string.ui_setup_done)) } })
     else ModalBottomSheet(onDismissRequest = { choosing = false },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Text(appStringResource(R.string.app_text_explore_catalog), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleLarge)

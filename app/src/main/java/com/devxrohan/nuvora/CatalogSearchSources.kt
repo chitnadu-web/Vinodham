@@ -10,7 +10,7 @@ internal data class RankedProviderSearch(
     val bestMatches: List<ProviderTitle>,
 )
 
-internal fun rankProviderSearch(term: String, sections: Collection<ProviderSection>): RankedProviderSearch {
+internal fun rankProviderSearch(term: String, sections: Collection<ProviderSection>, usage: Map<String, Int> = emptyMap()): RankedProviderSearch {
     val order = SearchTitleOrder(term)
     val scored = sections.map { section ->
         section to section.titles.map { it to order.score(it.name) }
@@ -19,19 +19,18 @@ internal fun rankProviderSearch(term: String, sections: Collection<ProviderSecti
     val relevant = scored.mapNotNull { (section, titles) ->
         val matches = titles.filter { (_, score) -> score > 0 }
         matches.takeIf { it.isNotEmpty() }?.let { section to it }
-    }.sortedWith(compareByDescending<Pair<ProviderSection, List<Pair<ProviderTitle, Int>>>> { it.second.first().second }
-        .thenByDescending { (_, matches) -> matches.count { (_, score) -> score >= 2 } })
-
-    if (relevant.isEmpty()) {
-        return RankedProviderSearch(sections.filter { it.titles.isNotEmpty() }, emptyList())
     }
 
-    val ranked = relevant.map { (section, matches) -> section.copy(titles = matches.map { it.first }) }
+    if (relevant.isEmpty()) {
+        return RankedProviderSearch(emptyList(), emptyList())
+    }
+
+    val ranked = relevant.sortedByDescending { (section, _) -> usage[section.id] ?: 0 }.map { (section, matches) -> section.copy(titles = matches.map { it.first }) }
     if (ranked.size == 1) return RankedProviderSearch(ranked, emptyList())
 
     val best = relevant.flatMap { (_, matches) ->
         matches.mapIndexed { position, (title, score) -> Triple(title, score, position) }
-    }.sortedWith(compareByDescending<Triple<ProviderTitle, Int, Int>> { it.second }.thenBy { it.third })
+    }.sortedWith(compareByDescending<Triple<ProviderTitle, Int, Int>> { it.second }.thenByDescending { usage[it.first.provider.key] ?: 0 })
         .map { it.first }
         .distinctBy { Triple(foldForSearch(it.name), it.kind, it.year) }
         .take(12)
@@ -118,10 +117,10 @@ internal suspend fun searchAdditionalCatalogs(
     onResult: (CatalogSearchSection?) -> Unit,
 ) = coroutineScope {
     if (addons != null) launch {
-        val results = catalogSearchAttempt { addons.search(term) }
-        onResult(results?.let { CatalogSearchSection.Stremio(it) })
+        val result = catalogSearchAttempt { addons.search(term, onResults = { onResult(CatalogSearchSection.Stremio(it)) }) }
+        if (result?.isEmpty() == true) onResult(CatalogSearchSection.Stremio(emptyList()))
     }
-    if (!nuvioKey.isNullOrBlank()) launch {
+    if (nuvioKey != null) launch {
         val results = catalogSearchAttempt { tmdb.search(term, nuvioKey, 1).titles }
         onResult(results?.let { CatalogSearchSection.Nuvio(it) })
     }

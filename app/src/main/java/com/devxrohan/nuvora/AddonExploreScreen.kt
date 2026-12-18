@@ -27,7 +27,7 @@ private data class CatalogRow(val addon: InstalledAddon, val catalog: AddonCatal
             "series", "tv" -> catalog.name + " series"
             else -> catalog.name + " · " + catalog.type
         }
-    val key get() = "${addon.address}|${catalog.type}|${catalog.id}"
+    val key get() = addon.catalogKey(catalog)
 }
 
 @Composable
@@ -45,25 +45,28 @@ internal fun AddonExploreScreen(
         value = installed.filter(InstalledAddon::enabled)
         value = store.catalogAddons(installed)
     }
-    var genre by rememberSaveable { mutableStateOf<String?>(null) }
-    var year by rememberSaveable { mutableStateOf<String?>(null) }
-    var filter by rememberSaveable { mutableStateOf("Genre") }
-    val years = remember(catalogAddons) {
-        catalogAddons.flatMap { addon -> addon.catalogs.flatMap(AddonCatalog::years) }.distinct().sortedDescending()
-    }
-    val genres = remember(catalogAddons) {
-        catalogAddons.flatMap { addon -> addon.catalogs.flatMap(AddonCatalog::genres) }.distinct().sorted()
-    }
-    val rows = remember(catalogAddons, genre, year) {
-        catalogAddons.filter { it.hasResource("catalog") }.flatMap { addon ->
-            addon.catalogs.filter { catalog ->
-                catalog.requiredOptions.all { option ->
-                    (option == "genre" && (genre in catalog.genres || year in catalog.genreYears)) ||
-                        (option == "year" && year in catalog.years && year !in catalog.genreYears)
-                } && (year == null || year in catalog.years) &&
-                    (genre == null || genre in catalog.genres)
-            }.map { CatalogRow(addon, it) }
+    val mainKey by store.preferredCatalog.collectAsState()
+    val available = remember(catalogAddons) {
+        catalogAddons.filter { it.enabled && it.hasResource("catalog") }.flatMap { addon ->
+            addon.catalogs.filter { "search" !in it.requiredOptions }.map { CatalogRow(addon, it) }
         }.distinctBy(CatalogRow::key)
+    }
+    val mainOptions = remember(available) { available.map(CatalogRow::addon).distinctBy(InstalledAddon::streamOrigin) }
+    val main = mainOptions.firstOrNull { it.matchesMainCatalog(mainKey) }
+    val activeCatalogs = if (main == null) available else available.filter { it.addon.streamOrigin == main.streamOrigin }
+    var genre by rememberSaveable(mainKey) { mutableStateOf<String?>(null) }
+    var year by rememberSaveable(mainKey) { mutableStateOf<String?>(null) }
+    var filter by rememberSaveable { mutableStateOf("Genre") }
+    val years = remember(activeCatalogs) { activeCatalogs.flatMap { it.catalog.years }.distinct().sortedDescending() }
+    val genres = remember(activeCatalogs) { activeCatalogs.flatMap { it.catalog.genres }.distinct().sorted() }
+    val rows = remember(activeCatalogs, genre, year) {
+        activeCatalogs.filter { row ->
+            val catalog = row.catalog
+            catalog.requiredOptions.all { option ->
+                (option == "genre" && (genre in catalog.genres || year in catalog.genreYears)) ||
+                    (option == "year" && year in catalog.years && year !in catalog.genreYears)
+            } && (year == null || year in catalog.years) && (genre == null || genre in catalog.genres)
+        }
     }
     var expanded by rememberSaveable { mutableStateOf<String?>(null) }
     val active = rows.firstOrNull { it.key == expanded }
@@ -91,12 +94,15 @@ internal fun AddonExploreScreen(
         return
     }
 
-    ExploreCatalogSearch("Search add-ons", installed, history, artwork, tmdbKey = tmdbKey,
+    ExploreCatalogSearch(if (main == null) "Search add-ons" else "Search ${main.name}", installed to mainKey,
+        history, artwork, tmdbKey = tmdbKey, useTmdbSuggestions = main == null,
         itemKey = AddonMedia::key, titleOf = AddonMedia::posterTitle,
         search = { term, _ -> ExplorePage(store.search(term), false) },
-        searchProviders = catalogAddons.filter { addon -> addon.catalogs.any(AddonCatalog::searchable) }
-            .map { SearchProviderOption(it.address, it.name, it.manifest.text("logo")) },
-        scopedSearch = { term, _, keys -> ExplorePage(store.search(term, keys), false) }, open = open) { _, openSearch ->
+        searchProviders = if (main == null) catalogAddons.filter { addon -> addon.catalogs.any(AddonCatalog::searchable) }
+            .map { SearchProviderOption(it.address, it.name, it.manifest.text("logo")) } else emptyList(),
+        scopedProvider = main?.let { SearchProviderOption(it.address, it.name, it.manifest.text("logo")) },
+        scopedSearch = if (main == null) ({ term, _, keys, order -> ExplorePage(store.search(term, keys, providerOrder = order), false) }) else null,
+        open = open) { _, openSearch ->
         val state = rememberLazyListState()
         val featured by produceState<List<AddonMedia>?>(null, rows, genre, year) {
             value = null
@@ -111,6 +117,14 @@ internal fun AddonExploreScreen(
         }
         CatalogBrowseFrame(state, heroAtTop = rows.isNotEmpty(), actions = {
             ExploreCatalogSelector(ExploreMode.stremio, pickMode) {
+                if (available.isNotEmpty()) {
+                    Text(appStringResource(R.string.stremio_main_catalog), style = MaterialTheme.typography.titleSmall)
+                    ExploreInlineChoices(listOf("" to appStringResource(R.string.stremio_all_catalogs)) + mainOptions.map { it.streamOrigin to it.name },
+                        main?.streamOrigin.orEmpty()) { store.setMainCatalog(it.ifBlank { null }) }
+                    if (main != null && (main.catalogs.none { it.searchable && it.requiredOptions.all { option -> option == "search" } })) {
+                        Text(appStringResource(R.string.stremio_catalog_browse_only), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (genres.isNotEmpty()) item {
                         CatalogChoiceChip(filter == "Genre", { filter = "Genre" }, label = { Text(genre ?: "All genres") })
@@ -142,7 +156,7 @@ internal fun AddonExploreScreen(
                         hero.isEmpty() -> MissingCatalogHero()
                         else -> CatalogHero(hero.map { title ->
                             CatalogHeroSlide(title.item.title, title.item.bannerUrl ?: title.item.posterUrl,
-                                listOfNotNull(title.item.year?.toString()) + title.item.tags.take(3), title.item.logoUrl)
+                                mediaPresentationLabels(title.item), title.item.logoUrl)
                         }, artwork, usesTelevisionLayout(), heroActions.forItems { index: Int -> hero[index] })
                     }
                 }
@@ -258,32 +272,36 @@ internal fun AddonExploreDetails(
 
     val detailList = rememberLazyListState()
     val saveEpisodeScroll = rememberEpisodeScrollRestore(detailList, !groups[season].isNullOrEmpty())
-
     fun playVideo(video: AddonEpisode?) {
         if (video != null) saveEpisodeScroll()
         val episode = video?.toMediaEpisode()
         if (episode != null) selectSeason(episode.season)
         requestPlayback(item) {
             val firstToken = episode?.url ?: media.id
-            var loadedAll = false
+            val completed = mutableSetOf<String>()
+            var continuous: ContinuousProviderScan? = null
             val refresh: suspend (String, MediaEpisode?, StreamResult) -> List<StreamResult> = { token, ep, expired ->
                 store.refreshSources(media, token, ep?.season, ep?.episode, expired)
             }
-            val first = resolveDirectPlayback(item, media.id, episode, downloads, preference, filter, refreshSources = refresh) { token, ep ->
+            val playback = resolveDirectPlayback(item, media.id, episode, downloads, preference, filter,
+                chooseSource = true, refreshSources = refresh) { token, ep ->
                 if (token != firstToken) store.allSources(media, token, ep?.season, ep?.episode)
-                else store.ownSources(media, token, ep?.season, ep?.episode).filter(StreamResult::canPlayInApp).ifEmpty {
-                    loadedAll = true
-                    store.allSources(media, token, ep?.season, ep?.episode, skipOwner = true)
+                else {
+                    val run = startProviderScan { emit ->
+                        store.allSources(media, token, ep?.season, ep?.episode,
+                            onProgress = { _, _, streams -> emit(streams) })
+                    }
+                    continuous = run
+                    run?.first() ?: store.firstSources(media, token, ep?.season, ep?.episode, completed)
                 }
             }
-            val playback = first ?: if (loadedAll) null else {
-                loadedAll = true
-                resolveDirectPlayback(item, media.id, episode, downloads, preference, filter, refreshSources = refresh) { token, ep ->
-                    store.allSources(media, token, ep?.season, ep?.episode)
-                }
-            }
-            if (playback == null || loadedAll || playback.stream.appLocalMedia) playback
-            else playback.copy(additionalSources = { store.allSources(media, firstToken, episode?.season, episode?.episode, skipOwner = true) })
+            if (playback == null || playback.stream.appLocalMedia) playback
+            else if (continuous != null) playback.copy(autoLoadAdditionalSources = true, streamAdditionalSources = continuous?.let { it::updates })
+            else playback.copy(
+                streamAdditionalSources = { emit -> store.allSources(media, firstToken, episode?.season, episode?.episode,
+                    excludedOrigins = completed, onProgress = { _, _, streams -> emit(streams) }) },
+                autoLoadAdditionalSources = true,
+            )
         }
     }
 
@@ -339,7 +357,7 @@ internal fun AddonExploreDetails(
                 item {
                     val heading: @Composable () -> Unit = {
                         DetailHeadingActions { Text(item.title, style = MaterialTheme.typography.headlineMedium) }
-                        val meta = listOfNotNull(item.year?.toString(), item.duration?.let { "$it min" }, item.contentRating)
+                        val meta = mediaPresentationLabels(item, tags = 0) + listOfNotNull(item.contentRating)
                         if (meta.isNotEmpty()) Text(meta.joinToString(" · "), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     val image = item.bannerUrl?.takeIf(String::isNotBlank) ?: item.posterUrl.takeIf(String::isNotBlank)
@@ -353,7 +371,7 @@ internal fun AddonExploreDetails(
                 item {
                     Column(Modifier.padding(horizontal = inset), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                         item.description?.takeIf(String::isNotBlank)?.let { ExpandableText(it) }
-                        if (item.tags.isNotEmpty()) Text(item.tags.joinToString(" · "), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (item.tags.isNotEmpty()) Text(item.tags.distinct().take(5).joinToString(" · "), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         issue?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                         if (loaded == null && issue == null) DetailMetadataPlaceholder()
                         if (loaded == null && issue != null) TextButton(onClick = { issue = null; retry++ }) { Text(appStringResource(R.string.setup_retry)) }
@@ -376,7 +394,7 @@ internal fun AddonExploreDetails(
                         Box(Modifier.padding(horizontal = inset)) {
                             DetailEpisodeRow(listOfNotNull(video.episode?.let { "$it." }, video.name).joinToString(" "),
                                 video.thumbnail ?: item.bannerUrl, null, artwork, play = { playVideo(video) },
-                                watchHistory = history.progressFor(target)) {
+                                watchHistory = history.progressFor(target), focusKey = video.id) {
                                 DetailDownloadButton(entry, onStart = { downloadVideo(video) },
                                     onManage = { manageId = it.id }, onProgress = { progressId = it.id }, iconOnly = true)
                             }

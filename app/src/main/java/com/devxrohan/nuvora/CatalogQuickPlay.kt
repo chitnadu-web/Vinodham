@@ -19,6 +19,7 @@ internal suspend fun resolveDirectPlayback(
     item: MediaItem, token: String?, episode: MediaEpisode?, downloads: DownloadRepository,
     preference: QualityPreference, filter: QualityFilterMode,
     downloadOnly: Boolean = false,
+    chooseSource: Boolean = false,
     refreshSources: (suspend (String, MediaEpisode?, StreamResult) -> List<StreamResult>)? = null,
     getSources: suspend (String, MediaEpisode?) -> List<StreamResult>,
 ): PlaybackLaunch? {
@@ -26,10 +27,12 @@ internal suspend fun resolveDirectPlayback(
     val saved = if (downloadOnly) null else downloads.entries().findForItem(target.url)?.offlineStream()
     val candidates = if (saved != null) listOf(saved) else {
         val playbackToken = episode?.url ?: token ?: return null
-        orderSources(getSources(playbackToken, episode), preference, filter)
+        val available = getSources(playbackToken, episode)
             .filter { if (downloadOnly) it.isDownloadCandidate() else it.canPlayInApp() }
+        val ranked = orderSources(available, preference, filter)
+        if (chooseSource) (ranked + available).distinctBy(StreamResult::sourceChoiceKey) else ranked
     }
-    val source = saved ?: candidates.firstOrNull()?.takeIf { downloadOnly || it.hasDeclaredPlayableFormat() || it.playbackLicense() != null }
+    val source = saved ?: candidates.firstOrNull()?.takeIf { downloadOnly || chooseSource || it.hasDeclaredPlayableFormat() || it.playbackLicense() != null }
         ?: firstPlayableLink(candidates) ?: return null
     val refresh: (suspend (MediaEpisode?, StreamResult) -> List<StreamResult>)? =
         if (saved != null || downloadOnly || refreshSources == null) null else { current, expired ->
@@ -123,8 +126,8 @@ internal suspend fun resolveNuvioQuickPlay(
     downloadOnly: Boolean = false,
 ): PlaybackLaunch? {
     val apiKey = settings.nuvioTmdbKey
-    val plugins = store.repositories.value.sourceScrapers(title.kind)
-    if (plugins.isEmpty() || apiKey.isBlank()) return null
+    val plugins = store.repositories.value.sourceScrapers(title.kind).sortedByDescending { store.sourceUsage(it.second.id) }
+    if (plugins.isEmpty()) return null
     val mapped = catalog.resolveNuvioTitle(title, apiKey) ?: return null
     val season = selectedEpisode?.season ?: if (mapped.kind == "tv") catalog.seasons(mapped, apiKey, settings.exploreLanguage)
         .let { it.firstOrNull { season -> season.number > 0 } ?: it.firstOrNull() ?: return null } else null
@@ -134,21 +137,56 @@ internal suspend fun resolveNuvioQuickPlay(
                 emptyMap(), null, ep.runtime, ep.airDate, null, DubStatus.none, null, emptyList())
         }
     }.orEmpty()
-    val item = mapped.toMediaItem().copy(episodes = episodes)
+    val details = catalog.cachedDetails(mapped, apiKey, settings.exploreLanguage)
+        ?: catalog.cachedDetails(mapped, settings.tmdbKey, settings.exploreLanguage)
+    val media = mapped.toMediaItem()
+    val item = media.copy(
+        episodes = episodes,
+        contentRating = details?.certification,
+        imdbId = details?.title?.imdbId ?: media.imdbId,
+        syncData = media.syncData + ("nuvoraDiscovery" to "nuvio"),
+    )
     val episode = if (selectedEpisode != null)
         item.episodes.firstOrNull { it.episode == selectedEpisode.episode.number } ?: return null
     else if (season != null) item.firstPlayableEpisode() ?: return null else null
-    return resolveDirectPlayback(item, item.url, episode, downloads, preference, settings.qualityFilter, downloadOnly,
-        refreshSources = refresh@{ _, selected, expired ->
+    suspend fun resolvePlugin(plugin: Pair<NuvioManifest, NuvioScraper>, selected: MediaEpisode?): List<StreamResult> {
+        val (repo, scraper) = plugin
+        try {
+            return runtime.sources(store.code(repo, scraper), scraper, mapped, selected?.season, selected?.episode,
+                store.options(repo, scraper), apiKey)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            AppLogger.warn("Nuvio scraper ${scraper.name} failed", failure)
+            throw failure
+        }
+    }
+    val finished = mutableSetOf<Pair<NuvioManifest, NuvioScraper>>()
+    var continuous: ContinuousProviderScan? = null
+    val playback = resolveDirectPlayback(item, item.url, episode, downloads, preference, settings.qualityFilter, downloadOnly,
+        chooseSource = !downloadOnly, refreshSources = refresh@{ _, selected, expired ->
             val (repo, scraper) = plugins.singleOrNull { (_, entry) -> entry.name == expired.providerName }
                 ?: return@refresh emptyList()
             runtime.sources(store.code(repo, scraper), scraper, mapped, selected?.season, selected?.episode,
-                store.options(repo, scraper), apiKey)
+                store.options(repo, scraper), apiKey, refresh = true)
         },
     ) { _, selected ->
-        scanNuvioSources(plugins) { (repo, scraper) ->
-            runtime.sources(store.code(repo, scraper), scraper, mapped, selected?.season, selected?.episode,
-                store.options(repo, scraper), apiKey)
+        if (downloadOnly || selected?.url != episode?.url) {
+            scanNuvioSources(plugins) { resolvePlugin(it, selected) }
+        } else {
+            val run = startProviderScan { emit ->
+                scanNuvioSources(plugins, onProgress = { emit(it.streams) }) { resolvePlugin(it, selected) }
+            }
+            continuous = run
+            run?.first() ?: firstPlayableProviderBatch(plugins, finished, workers = NUVIO_SCAN_WORKERS) { resolvePlugin(it, selected) }
         }
     }
+    if (playback == null || downloadOnly || finished.size >= plugins.size || playback.stream.appLocalMedia) return playback
+    continuous?.let { run ->
+        return playback.copy(autoLoadAdditionalSources = true, streamAdditionalSources = run::updates)
+    }
+    val remaining = plugins.filterNot(finished::contains)
+    return playback.copy(autoLoadAdditionalSources = true, streamAdditionalSources = { emit ->
+        scanNuvioSources(remaining, onProgress = { emit(it.streams) }) { resolvePlugin(it, episode) }
+    })
 }

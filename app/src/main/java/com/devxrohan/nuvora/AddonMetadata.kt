@@ -24,7 +24,17 @@ internal fun addonMetadata(base: MediaItem, row: JSONObject, id: String): MediaI
         logoUrl = row.text("logo") ?: base.logoUrl,
         description = row.text("description") ?: base.description,
         year = year, score = score ?: base.score, tags = tags.ifEmpty { base.tags },
+        imdbRating = score ?: base.imdbRating,
+        duration = (row.number("runtime") ?: row.text("runtime")?.let { text ->
+            val hours = Regex("""(?i)(\d+)\s*(?:hours?|hrs?|h)\b""").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            val minutes = Regex("""(?i)(\d+)\s*(?:minutes?|mins?|m)\b""").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            (hours * 60 + minutes).takeIf { it > 0 }
+        } ?: row.number("duration"))?.takeIf { it > 0 } ?: base.duration,
+        status = row.text("status") ?: row.text("releaseInfo")?.takeIf {
+            Regex("""^\d{4}\s*[-–—]\s*$""").matches(it)
+        }?.let { "Ongoing" } ?: base.status,
         imdbId = imdbId, tmdbId = tmdbId,
+        contentRating = row.text("certification") ?: row.text("contentRating") ?: base.contentRating,
     )
 }
 
