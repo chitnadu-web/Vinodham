@@ -30,7 +30,7 @@ internal object AppUpdates {
         if (BuildConfig.DEBUG && !BuildConfig.UPDATE_PREVIEW) return null
         val repo = repository ?: return null
         val result = check(repo, installedVersion(context))
-        return (result as? AppUpdateState.Available)?.release?.takeIf { AppUpdateInstaller.asset(it) != null }
+        return (result as? AppUpdateState.Available)?.release?.takeIf { AppUpdateInstaller.asset(context, it) != null }
     }
 
     suspend fun check(repo: ReleaseRepository, installedVersion: String): AppUpdateState =

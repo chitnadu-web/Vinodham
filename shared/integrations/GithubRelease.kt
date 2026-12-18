@@ -2,6 +2,7 @@ package com.devxrohan.nuvora
 
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
 
 internal data class ReleaseRepository(val owner: String, val name: String) {
@@ -43,17 +44,27 @@ internal fun parseGithubRelease(json: JSONObject, repository: ReleaseRepository)
     val tag = json.optString("tag_name").trim()
     val version = parseAppVersion(tag)?.takeUnless(AppVersion::prerelease) ?: return null
     val notes = if (json.isNull("body")) "" else json.optString("body").take(32_000)
-    val apks = json.objects("assets").mapNotNull { asset ->
-        val name = asset.text("name")?.takeIf { it.endsWith(".apk", ignoreCase = true) } ?: return@mapNotNull null
-        val url = asset.text("browser_download_url")?.let { runCatching { it.toHttpUrl() }.getOrNull() }
-            ?: return@mapNotNull null
+    val apks = repository.assets(json, tag).filter { it.name.endsWith(".apk", ignoreCase = true) }
+        .map { ReleaseApk(it.name, it.url, it.size) }
+    return GithubRelease(tag, version, notes, repository.page(tag), apks)
+}
+
+internal data class ReleaseAsset(val name: String, val url: HttpUrl, val size: Long, val sha256: String?)
+
+internal fun ReleaseRepository.assets(json: JSONObject, tag: String): List<ReleaseAsset> {
+    val assets = json.optJSONArray("assets") ?: return emptyList()
+    return (0 until assets.length()).mapNotNull { index ->
+        val asset = assets.optJSONObject(index) ?: return@mapNotNull null
+        val name = asset.optString("name").takeIf(String::isNotBlank) ?: return@mapNotNull null
+        val url = asset.optString("browser_download_url").toHttpUrlOrNull() ?: return@mapNotNull null
         val path = url.pathSegments
         if (!url.isHttps || url.host != "github.com" || url.port != 443 ||
             url.username.isNotEmpty() || url.password.isNotEmpty() || path.size != 6 ||
-            !path[0].equals(repository.owner, ignoreCase = true) ||
-            !path[1].equals(repository.name, ignoreCase = true) ||
+            !path[0].equals(owner, ignoreCase = true) ||
+            !path[1].equals(this.name, ignoreCase = true) ||
             path.drop(2) != listOf("releases", "download", tag, name)) return@mapNotNull null
-        ReleaseApk(name, url, asset.optLong("size").coerceAtLeast(0))
+        val checksum = asset.optString("digest").removePrefix("sha256:")
+            .takeIf { it.matches(Regex("[0-9a-fA-F]{64}")) }?.lowercase()
+        ReleaseAsset(name, url, asset.optLong("size").coerceAtLeast(0), checksum)
     }
-    return GithubRelease(tag, version, notes, repository.page(tag), apks)
 }

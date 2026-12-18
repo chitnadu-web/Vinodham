@@ -1,6 +1,7 @@
 package com.devxrohan.nuvora
 
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -12,9 +13,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -29,13 +31,18 @@ internal fun AppUpdateDialog(
     close: () -> Unit,
 ) {
     val context = LocalContext.current
+    val television = usesTelevisionLayout() || isTelevision(context)
     val scope = rememberCoroutineScope()
+    val primaryFocus = remember { FocusRequester() }
+    val dismissFocus = remember { FocusRequester() }
     var attempt by remember { mutableIntStateOf(0) }
     var operationError by remember { mutableStateOf<Int?>(null) }
     var downloading by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
     var apk by remember { mutableStateOf<File?>(null) }
     var needsPermission by remember { mutableStateOf(false) }
+    var offerBrowser by remember { mutableStateOf(false) }
+    var installing by remember { mutableStateOf(false) }
     val installed = remember(context) { AppUpdates.installedVersion(context) }
     val state by key(repository, installed, attempt, knownRelease) {
         produceState<AppUpdateState>(knownRelease?.let { AppUpdateState.Available(it) } ?: AppUpdateState.Checking) {
@@ -49,12 +56,51 @@ internal fun AppUpdateDialog(
 
     val result = state
     val release = (result as? AppUpdateState.Available)?.release
-    val asset = release?.takeUnless { BuildConfig.DEBUG }?.let(AppUpdateInstaller::asset)
+    val asset = remember(context, release) {
+        release?.takeIf { BuildConfig.UPDATE_INSTALL_ENABLED }?.let { AppUpdateInstaller.asset(context, it) }
+    }
+    fun openBrowser() {
+        val url = asset?.url ?: return
+        offerBrowser = true
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url.toString()))
+                .addCategory(Intent.CATEGORY_BROWSABLE))
+        } catch (failure: Exception) {
+            AppLogger.warn("Couldn't open the update URL", failure)
+            operationError = R.string.update_browser_unavailable
+        }
+    }
     val installer = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
     fun install(file: File) {
         operationError = null
+        needsPermission = false
+        if (television) {
+            if (installing) return
+            installing = true
+            scope.launch {
+                try {
+                    when (val status = AppUpdateInstaller.installOnTelevision(context, file, context::startActivity)) {
+                        PackageInstaller.STATUS_SUCCESS -> Unit
+                        PackageInstaller.STATUS_FAILURE_ABORTED -> offerBrowser = true
+                        else -> {
+                            AppLogger.warn("Android TV update installation failed with status $status")
+                            operationError = R.string.update_installer_unavailable
+                            openBrowser()
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    AppLogger.warn("Couldn't run the Android TV update installer", failure)
+                    operationError = R.string.update_installer_unavailable
+                    openBrowser()
+                } finally {
+                    installing = false
+                }
+            }
+            return
+        }
         try {
-            needsPermission = false
             installer.launch(AppUpdateInstaller.installIntent(context, file))
         } catch (failure: Exception) {
             AppLogger.warn("Couldn't open the update installer", failure)
@@ -63,6 +109,7 @@ internal fun AppUpdateDialog(
     }
     val installPermission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (context.packageManager.canRequestPackageInstalls()) apk?.let(::install)
+        else if (television) offerBrowser = true
     }
     fun requestInstall(file: File) {
         if (context.packageManager.canRequestPackageInstalls()) {
@@ -75,6 +122,15 @@ internal fun AppUpdateDialog(
         } catch (failure: Exception) {
             AppLogger.warn("Couldn't open app installation settings", failure)
             operationError = R.string.update_installer_unavailable
+            if (television) openBrowser()
+        }
+    }
+    val actionable = !downloading && !installing &&
+        (asset != null || result is AppUpdateState.Failed || result == AppUpdateState.NoRelease)
+    LaunchedEffect(television, actionable, apk != null, offerBrowser) {
+        if (television) {
+            withFrameNanos { }
+            if (actionable) primaryFocus.requestFocus() else dismissFocus.requestFocus()
         }
     }
     AlertDialog(
@@ -99,7 +155,7 @@ internal fun AppUpdateDialog(
                             asset?.let { Text(it.name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                             if (result.release.notes.isNotBlank()) ReleaseNotes(result.release)
                             if (asset == null) Text(
-                                appStringResource(if (BuildConfig.DEBUG) R.string.update_debug_preview else R.string.update_no_compatible_apk),
+                                appStringResource(if (BuildConfig.UPDATE_INSTALL_ENABLED) R.string.update_no_compatible_apk else R.string.update_debug_preview),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -108,7 +164,9 @@ internal fun AppUpdateDialog(
                 if (downloading) {
                     LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
                     Text(appStringResource(R.string.update_download_progress, (progress * 100).toInt()))
-                } else if (apk != null) Text(appStringResource(R.string.update_install_ready))
+                } else if (installing) {
+                    Text(appStringResource(R.string.update_install_pending))
+                } else if (apk != null && !offerBrowser) Text(appStringResource(R.string.update_install_ready))
                 if (needsPermission) {
                     Text(appStringResource(R.string.update_allow_install_hint))
                 }
@@ -117,10 +175,15 @@ internal fun AppUpdateDialog(
         },
         confirmButton = {
             when {
-                apk != null -> TextButton(onClick = { apk?.let(::requestInstall) }, modifier = Modifier.tvFocusHighlight()) {
+                offerBrowser && asset != null -> DialogActionButton(onClick = ::openBrowser,
+                    modifier = Modifier.focusRequester(primaryFocus)) {
+                    Text(appStringResource(R.string.update_download_in_browser))
+                }
+                apk != null -> DialogActionButton(enabled = !installing, onClick = { apk?.let(::requestInstall) },
+                    modifier = Modifier.focusRequester(primaryFocus)) {
                     Text(appStringResource(if (needsPermission) R.string.update_allow_install else R.string.update_install))
                 }
-                release != null && asset != null -> TextButton(enabled = !downloading, onClick = {
+                release != null && asset != null -> DialogActionButton(enabled = !downloading, onClick = {
                     downloading = true
                     progress = 0f
                     operationError = null
@@ -131,20 +194,21 @@ internal fun AppUpdateDialog(
                             throw cancelled
                         } catch (failure: Exception) {
                             AppLogger.warn("Couldn't prepare app update", failure)
-                            operationError = R.string.update_download_failed
+                            operationError = (failure as? UpdateApkException)?.messageResource ?: R.string.update_download_failed
+                            if (television) openBrowser()
                         } finally {
                             downloading = false
                         }
                         apk?.let(::requestInstall)
                     }
-                }, modifier = Modifier.tvFocusHighlight()) { Text(appStringResource(R.string.update_download)) }
+                }, modifier = Modifier.focusRequester(primaryFocus)) { Text(appStringResource(R.string.update_download)) }
                 result is AppUpdateState.Failed || result == AppUpdateState.NoRelease ->
-                    TextButton(onClick = { attempt++ }, modifier = Modifier.tvFocusHighlight()) { Text(appStringResource(R.string.setup_retry)) }
+                    DialogActionButton(onClick = { attempt++ }, modifier = Modifier.focusRequester(primaryFocus)) { Text(appStringResource(R.string.setup_retry)) }
                 else -> Unit
             }
         },
         dismissButton = {
-            TextButton(onClick = close, modifier = Modifier.tvFocusHighlight()) {
+            DialogActionButton(onClick = close, modifier = Modifier.focusRequester(dismissFocus)) {
                 Text(appStringResource(if (remindLater && release != null) R.string.update_later else R.string.nuvora_close))
             }
         },
