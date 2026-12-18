@@ -9,7 +9,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -69,7 +68,7 @@ internal fun RepositoryInputDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done, showKeyboardOnFocus = !remote),
                     keyboardActions = KeyboardActions(onDone = { submit() }),
                 )
-                TextButton(onClick = {
+                DialogActionButton(onClick = {
                     val item = context.getSystemService(ClipboardManager::class.java)?.primaryClip
                         ?.takeIf { it.itemCount > 0 }?.getItemAt(0)
                     val pasted = item?.text?.toString() ?: item?.uri?.toString()
@@ -80,10 +79,10 @@ internal fun RepositoryInputDialog(
             LaunchedEffect(Unit) { field.requestFocus() }
         },
         confirmButton = {
-            TextButton(onClick = ::submit, enabled = ready, modifier = Modifier.tvFocusHighlight()) { Text(appStringResource(R.string.ui_duplicate_add)) }
+            DialogActionButton(onClick = ::submit, enabled = ready) { Text(appStringResource(R.string.ui_duplicate_add)) }
         },
         dismissButton = {
-            TextButton(onClick = dismiss, modifier = Modifier.tvFocusHighlight()) { Text(appStringResource(R.string.nuvora_cancel)) }
+            DialogActionButton(onClick = dismiss) { Text(appStringResource(R.string.nuvora_cancel)) }
         },
     )
 }

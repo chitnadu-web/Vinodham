@@ -1,6 +1,9 @@
 package com.devxrohan.nuvora
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -16,6 +19,7 @@ import kotlinx.coroutines.launch
 internal fun ProviderScreen(
     store: ProviderRepository,
     artwork: TmdbService,
+    catalog: ProviderCatalog? = null,
     checkingUpdates: Boolean = false,
     checkUpdates: (() -> Unit)? = null,
 ) {
@@ -31,6 +35,7 @@ internal fun ProviderScreen(
     var installing by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var showInstalled by remember { mutableStateOf(false) }
+    var testExtensions by remember { mutableStateOf(false) }
     var pluginScreen by remember { mutableStateOf<CloudStreamScreen?>(null) }
     var remove by remember { mutableStateOf<InstalledPlugin?>(null) }
     var removeRepository by remember { mutableStateOf<ExtensionRepository?>(null) }
@@ -83,13 +88,25 @@ internal fun ProviderScreen(
                         CatalogChoiceButton(onClick = { showInstalled = true }) { Text(appStringResource(R.string.setup_installed)) }
                     }
                 }
-                if (checkUpdates != null) {
-                    TextButton(
-                        onClick = checkUpdates,
-                        enabled = !operationBusy,
-                        modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp),
-                    ) {
-                        Text(appStringResource(if (checkingUpdates) R.string.update_checking_extensions else R.string.update_check_extensions))
+                if (catalog != null || checkUpdates != null) {
+                    SettingsGroup("Extension tools") {
+                        if (catalog != null) SettingsActionTile("Test extensions", "Check each installed provider individually",
+                            enabled = !operationBusy, open = { testExtensions = true })
+                        if (catalog != null && checkUpdates != null) HorizontalDivider()
+                        if (checkUpdates != null) SettingsActionTile(
+                            appStringResource(R.string.update_check_extensions),
+                            if (checkingUpdates) appStringResource(R.string.update_checking_extensions) else "",
+                            enabled = !operationBusy, open = checkUpdates,
+                        ) {
+                            val rotation = if (checkingUpdates) {
+                                androidx.compose.animation.core.rememberInfiniteTransition(label = "Extension updates")
+                                    .animateFloat(0f, 360f, androidx.compose.animation.core.infiniteRepeatable(
+                                        androidx.compose.animation.core.tween(1000, easing = androidx.compose.animation.core.LinearEasing)
+                                    ), label = "Refresh icon")
+                            } else null
+                            Icon(painterResource(R.drawable.ic_action_refresh), null,
+                                Modifier.size(22.dp).graphicsLayer { rotationZ = rotation?.value ?: 0f })
+                        }
                     }
                 }
             }
@@ -143,6 +160,7 @@ internal fun ProviderScreen(
                         }
                     }
                     else -> {
+                        item(key = "repository-heading") { SettingsGroupHeading(appStringResource(R.string.app_text_repositories)) }
                         if (repositories.isEmpty() && !operationBusy) item { Text(appStringResource(R.string.app_text_no_repositories_added), Modifier.padding(12.dp)) }
                         items(repositories, key = { it.url }) { repo ->
                             ExtensionManagerCard(repo.name, repo.refreshError ?: repo.entries.size.takeIf { it > 0 }?.let { "$it extensions" }.orEmpty(),
@@ -166,6 +184,7 @@ internal fun ProviderScreen(
         }
     }
 
+    if (testExtensions && catalog != null) CloudStreamDiagnosticsDialog(store, catalog) { testExtensions = false }
     if (add && !operationBusy) RepositoryInputDialog(
         title = appStringResource(R.string.ui_add_repository),
         label = appStringResource(R.string.app_text_repository_url_or_shortcode),
@@ -187,23 +206,23 @@ internal fun ProviderScreen(
     remove?.let { plugin ->
         AlertDialog(onDismissRequest = { remove = null }, title = { Text(appStringResource(R.string.ui_extension_uninstall_prompt, plugin.metadata.name)) },
             confirmButton = {
-                TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = {
+                DialogActionButton(onClick = {
                     remove = null
                     runTask { store.uninstall(plugin) }
                 }) { Text(appStringResource(R.string.app_text_uninstall)) }
-            }, dismissButton = { TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = { remove = null }) { Text(appStringResource(R.string.nuvora_cancel)) } })
+            }, dismissButton = { DialogActionButton(onClick = { remove = null }) { Text(appStringResource(R.string.nuvora_cancel)) } })
     }
     removeRepository?.let { repo ->
         AlertDialog(onDismissRequest = { removeRepository = null }, title = { Text(appStringResource(R.string.ui_remove_repo_question, repo.name)) },
             text = { Text(appStringResource(R.string.ui_remove_repository_cascade)) },
             confirmButton = {
-                TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = {
+                DialogActionButton(onClick = {
                     removeRepository = null
                     runTask {
                         store.removeRepository(repo)
                         repositoryUrl = null
                     }
                 }) { Text(appStringResource(R.string.ui_action_remove_from_bookmarks)) }
-            }, dismissButton = { TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = { removeRepository = null }) { Text(appStringResource(R.string.nuvora_cancel)) } })
+            }, dismissButton = { DialogActionButton(onClick = { removeRepository = null }) { Text(appStringResource(R.string.nuvora_cancel)) } })
     }
 }
