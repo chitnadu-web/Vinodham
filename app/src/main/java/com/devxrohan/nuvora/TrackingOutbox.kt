@@ -36,7 +36,7 @@ internal data class TrackingWrite(
         .put("created", createdAt).put("due", dueAt).put("attempts", attempts)
 
     fun retry(now: Long): TrackingWrite {
-        val backoff = (30_000L shl attempts.coerceIn(0, 8)).coerceAtMost(7_200_000L)
+        val backoff = trackingRetryDelayMs(attempts)
         return copy(attempts = attempts + 1, dueAt = now + backoff)
     }
 

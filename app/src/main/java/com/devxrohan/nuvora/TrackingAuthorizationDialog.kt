@@ -45,7 +45,7 @@ internal fun TrackingAuthorizationDialog(service: Tracker, code: DeviceCode, can
                 SelectionContainer { Text(code.verificationUrl) }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     SelectionContainer { Text(code.userCode, style = MaterialTheme.typography.headlineSmall) }
-                    TextButton(onClick = {
+                    DialogActionButton(onClick = {
                         val clipboard = context.getSystemService(ClipboardManager::class.java)
                         clipboard?.setPrimaryClip(ClipData.newPlainText("Verification code", code.userCode))
                         copied = clipboard != null
@@ -59,7 +59,7 @@ internal fun TrackingAuthorizationDialog(service: Tracker, code: DeviceCode, can
             }
         },
         confirmButton = {
-            TextButton(enabled = seconds > 0 && !browserUnavailable, onClick = {
+            DialogActionButton(enabled = seconds > 0 && !browserUnavailable, onClick = {
                 try {
                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(code.verificationUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 } catch (_: ActivityNotFoundException) {
@@ -67,6 +67,6 @@ internal fun TrackingAuthorizationDialog(service: Tracker, code: DeviceCode, can
                 }
             }) { Text(appStringResource(R.string.app_text_open_browser)) }
         },
-        dismissButton = { TextButton(onClick = cancel) { Text(appStringResource(R.string.nuvora_cancel)) } },
+        dismissButton = { DialogActionButton(onClick = cancel) { Text(appStringResource(R.string.nuvora_cancel)) } },
     )
 }

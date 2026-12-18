@@ -27,9 +27,10 @@ internal class TrackingAccounts(context: Context) {
     private data class Reply(val status: Int, val json: JSONObject)
     private val secure = TrackerTokenStore(context)
     val anime = AnimeTrackingAccounts(secure)
-    val debrid = DebridService(secure)
+    val debrid = DebridService({ secure.read("debrid_account") }, { secure.write("debrid_account", it) })
     private val outbox = TrackingOutbox(context)
     private val client = AppNetwork.builder().callTimeout(15, TimeUnit.SECONDS).build()
+    private val simklUserAgent = "Nuvora/${BuildConfig.VERSION_NAME}"
     private val progressClient by lazy {
         AppNetwork.builder().followRedirects(false).callTimeout(10, TimeUnit.SECONDS).build()
     }
@@ -73,12 +74,38 @@ internal class TrackingAccounts(context: Context) {
         if (removed) outbox.drop(service)
     }
 
+    suspend fun verify(service: Tracker) {
+        val credentials = credentials(service)
+        suspend fun fetch(access: String): Reply {
+            val request = when (service) {
+                Tracker.Trakt -> Request.Builder().url("https://api.trakt.tv/users/settings")
+                    .header("trakt-api-version", "2").header("trakt-api-key", credentials.clientId)
+                Tracker.Simkl -> Request.Builder().url("https://api.simkl.com/users/settings")
+                    .header("User-Agent", simklUserAgent)
+                    .header("simkl-api-key", credentials.clientId)
+            }
+            return execute(request.header("Authorization", "Bearer $access").build())
+        }
+        val access = if (service == Tracker.Trakt) activeTraktToken(credentials)
+            else token(service)?.text("access_token")
+        if (access == null) throw IOException("Sign in again to verify this account.")
+        var reply = fetch(access)
+        if (service == Tracker.Trakt && reply.status == 401) {
+            val renewed = activeTraktToken(credentials, invalidToken = access)
+                ?: throw IOException("Trakt authorization expired. Sign in again.")
+            reply = fetch(renewed)
+        }
+        if (reply.status !in 200..299 || reply.json.optJSONObject("user") == null) {
+            throw IOException("${service.label} account check failed (HTTP ${reply.status}).")
+        }
+    }
+
     suspend fun requestCode(service: Tracker, credentials: TrackerCredentials): DeviceCode {
         require(credentials.clientId.isNotBlank()) { "A client ID is required" }
         if (service == Tracker.Trakt) require(credentials.secret.isNotBlank()) { "A client secret is required" }
         val reply = when (service) {
             Tracker.Trakt -> post("https://auth.trakt.tv/oauth/device/code", JSONObject().put("client_id", credentials.clientId))
-            Tracker.Simkl -> get(simklPinUrl(credentials.clientId))
+            Tracker.Simkl -> simklPin(credentials.clientId)
         }
         if (reply.status !in 200..299) throw IOException("${service.label} returned HTTP ${reply.status}")
         val userCode = reply.json.getString("user_code")
@@ -96,7 +123,7 @@ internal class TrackingAccounts(context: Context) {
             val reply = when (service) {
                 Tracker.Trakt -> post("https://auth.trakt.tv/oauth/device/token",
                     JSONObject().put("code", code.tokenCode).put("client_id", credentials.clientId).put("client_secret", credentials.secret))
-                Tracker.Simkl -> get(simklPinUrl(credentials.clientId, code.userCode))
+                Tracker.Simkl -> simklPin(credentials.clientId, code.userCode)
             }
             if (reply.status in 200..299 && reply.json.text("access_token") != null) {
                 store(service, reply.json, expectedAccess = null)
@@ -192,7 +219,7 @@ internal class TrackingAccounts(context: Context) {
         val endpoint = if (watching) "add-to-list" else "history"
         return post(
             "https://api.simkl.com/sync/$endpoint", item.simklPayload(watching),
-            mapOf("Authorization" to "Bearer $access", "simkl-api-key" to clientId),
+            mapOf("Authorization" to "Bearer $access", "simkl-api-key" to clientId, "User-Agent" to simklUserAgent),
         ).status in 200..299
     }
 
@@ -256,18 +283,20 @@ internal class TrackingAccounts(context: Context) {
             }
         }
 
-    private fun simklPinUrl(clientId: String, code: String? = null): String =
-        "https://api.simkl.com/oauth/pin".toHttpUrl().newBuilder().apply {
+    private suspend fun simklPin(clientId: String, code: String? = null): Reply {
+        val url = "https://api.simkl.com/oauth/pin".toHttpUrl().newBuilder().apply {
             if (code != null) addPathSegment(code)
             addQueryParameter("client_id", clientId)
-        }.build().toString()
+            addQueryParameter("app-name", "nuvora")
+            addQueryParameter("app-version", BuildConfig.VERSION_NAME)
+        }.build()
+        return execute(Request.Builder().url(url).header("User-Agent", simklUserAgent).build())
+    }
 
     private suspend fun post(url: String, data: JSONObject, headers: Map<String, String> = emptyMap()): Reply =
         execute(Request.Builder().url(url).apply {
             headers.forEach { (name, value) -> header(name, value) }
         }.post(data.toString().toRequestBody("application/json".toMediaType())).build())
-
-    private suspend fun get(url: String): Reply = execute(Request.Builder().url(url).build())
 
     private suspend fun execute(request: Request): Reply = client.read(request) { response ->
         val body = response.body.string()

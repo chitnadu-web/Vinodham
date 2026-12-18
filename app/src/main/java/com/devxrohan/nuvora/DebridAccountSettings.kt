@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 internal fun debridAccountContent(service: DebridService): LazyListScope.() -> Unit {
     val account by service.account.collectAsState()
     val scope = rememberCoroutineScope()
+    var managing by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     var provider by remember { mutableStateOf(DebridProvider.Real) }
     var key by remember { mutableStateOf("") }
@@ -51,31 +52,33 @@ internal fun debridAccountContent(service: DebridService): LazyListScope.() -> U
                 }
             },
             confirmButton = {
-                TextButton(enabled = key.isNotBlank(), onClick = {
+                DialogActionButton(enabled = key.isNotBlank(), onClick = {
                     val selected = provider
                     val apiKey = key
                     close()
                     submit { service.connect(selected, apiKey) }
                 }, modifier = Modifier.tvFocusHighlight()) { Text(appStringResource(R.string.app_text_connect)) }
             },
-            dismissButton = { TextButton(onClick = ::close) { Text(appStringResource(R.string.nuvora_cancel)) } },
+            dismissButton = { DialogActionButton(onClick = ::close) { Text(appStringResource(R.string.nuvora_cancel)) } },
         )
     }
+    if (managing) {
+        ConnectedAccountDialog(account?.provider?.label ?: "Debrid", close = { managing = false },
+            verify = service::verify, disconnect = service::disconnect)
+    }
     return {
-        item(key = "debrid-account-heading") { Text("Debrid", style = MaterialTheme.typography.titleLarge) }
-        error?.let { item(key = "debrid-account-error") { Text(it, color = MaterialTheme.colorScheme.error) } }
         item(key = "debrid-account") {
             val current = account
-            ListItem(
-                headlineContent = { Text(current?.provider?.label ?: "Debrid account") },
-                supportingContent = { Text(if (busy) "Checking account…" else current?.username ?: "Optional torrent playback account") },
-                trailingContent = {
-                    TextButton(enabled = !busy, modifier = Modifier.tvFocusHighlight(), onClick = {
-                        if (current != null) submit { service.disconnect() }
+            SettingsGroup("Debrid") {
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                SettingsTile(current?.provider?.label ?: "Debrid account",
+                    if (busy) "Checking account…" else current?.username ?: "Optional torrent playback account") {
+                    if (!busy) {
+                        if (current != null) managing = true
                         else { editing = true; error = null }
-                    }) { Text(if (current == null) "Connect" else "Disconnect") }
-                },
-            )
+                    }
+                }
+            }
         }
     }
 }

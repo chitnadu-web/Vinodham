@@ -19,6 +19,7 @@ internal data class HistoryItem(
     val timestamp: Long = System.currentTimeMillis(),
     val stream: StreamResult? = null,
     val detailParentUrl: String? = null,
+    val episodePosterHeaders: Map<String, String> = emptyMap(),
 ) {
     val progress get() = if (duration > 0) position.toDouble() / duration else 0.0
 
@@ -27,6 +28,7 @@ internal data class HistoryItem(
         .put("resumeEpisodeToken", resumeEpisodeToken)
         .put("season", season).put("episode", episode).put("episodeTitle", episodeTitle)
         .put("episodePosterUrl", episodePosterUrl).put("timestamp", timestamp).put("detailParentUrl", detailParentUrl)
+        .put("episodePosterHeaders", JSONObject(episodePosterHeaders))
         .put("stream", stream?.takeIf(StreamResult::isUnencrypted)?.json()).put("appLocalMedia", stream?.appLocalMedia == true)
 
     companion object {
@@ -41,6 +43,7 @@ internal data class HistoryItem(
             episode = json.number("episode"),
             episodeTitle = json.text("episodeTitle"),
             episodePosterUrl = json.text("episodePosterUrl"),
+            episodePosterHeaders = json.stringMap("episodePosterHeaders"),
             detailParentUrl = json.text("detailParentUrl"),
             timestamp = json.optLong("timestamp"),
             stream = json.optJSONObject("stream")?.let(StreamResult::from)?.takeIf { it.url.isNotBlank() }
@@ -98,6 +101,7 @@ internal class HistoryRepository(context: Context) {
             episode = next.episode,
             episodeTitle = next.name,
             episodePosterUrl = next.posterUrl,
+            episodePosterHeaders = next.headers,
             detailParentUrl = entries.value.firstOrNull { it.item.parentPlaybackUrl == target.parentPlaybackUrl }?.detailParentUrl,
         )
         // Point the shelf at the next episode without replacing its own saved progress.
@@ -115,7 +119,20 @@ internal class HistoryRepository(context: Context) {
         val episode = if (item.playbackEpisode != null) decode(episodes.getString(item.url, null)) else null
         val recent = entries.value.firstOrNull { it.item.url == item.url }
         val legacy = if (recent == null) decode(history.getString(item.url, null)) else null
-        return episode ?: recent ?: legacy
+        return episode ?: recent ?: legacy ?: unnumberedProviderProgress(item)
+    }
+
+    private fun unnumberedProviderProgress(item: MediaItem): HistoryItem? {
+        if (item.source != "cloudstream" || (item.playbackEpisode ?: 0) <= 0 || item.episodes.isEmpty()) return null
+        val parent = item.parentPlaybackUrl
+        val oldProgress = decode(episodes.getString("$parent:S${item.playbackSeason}E0", null))
+        val latest = entries.value.firstOrNull { it.item.parentPlaybackUrl == parent }
+        return listOfNotNull(oldProgress, latest).filter { entry ->
+            if (entry.episode != 0 || entry.resumeEpisodeToken.isNullOrBlank()) false
+            else entry.resumeEpisode(item.episodes)?.let {
+                it.episode == item.playbackEpisode && it.season == item.playbackSeason
+            } == true
+        }.maxByOrNull(HistoryItem::timestamp)
     }
 
     fun episodeWatchState(item: MediaItem, episode: MediaEpisode? = null): EpisodeWatchState {

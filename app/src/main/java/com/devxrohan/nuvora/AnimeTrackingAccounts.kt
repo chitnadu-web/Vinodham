@@ -16,23 +16,22 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-internal enum class AnimeTracker(val label: String) { AniList("AniList"), Mal("MyAnimeList") }
-
-internal fun MediaItem.animeProgress(tracker: AnimeTracker): AnimeProgress? {
-    val keys = if (tracker == AnimeTracker.AniList) listOf("anilist", "anilistId", "anilist_id") else listOf("mal", "malId", "mal_id", "myanimelist")
-    val id = syncData.entries.asSequence().filter { (key, _) -> keys.any { key.equals(it, true) } }
-        .mapNotNull { (_, value) -> value.toIntOrNull()?.takeIf { it > 0 } }.distinct().toList().singleOrNull() ?: return null
-    if (kind == MediaKind.movie) return AnimeProgress(id, null, true)
-    if (kind !in setOf(MediaKind.anime, MediaKind.series) || playbackSeason != null && playbackSeason != 1) return null
-    val episode = playbackEpisode?.takeIf { it > 0 } ?: return null
-    return AnimeProgress(id, episode, false)
-}
+internal fun MediaItem.animeProgress(tracker: AnimeTracker): AnimeProgress? =
+    if (kind in setOf(MediaKind.movie, MediaKind.anime, MediaKind.series)) {
+        animeProgress(syncData, kind == MediaKind.movie, playbackSeason, playbackEpisode, tracker)
+    } else null
 
 internal class AnimeTrackingAccounts(private val secure: TrackerTokenStore) {
     private val client = AppNetwork.builder().followRedirects(false).followSslRedirects(false)
         .callTimeout(9, TimeUnit.SECONDS).build()
     private val accountChanges = Mutex()
     private val writes = Mutex()
+    private val watch = AnimeWatchSync({ credentials(it) }, { tracker, expected, value ->
+        accountChanges.withLock {
+            if (credentials(tracker)?.text("access_token") != expected) false
+            else { storeLocked(tracker, value); true }
+        }
+    })
     private val connected = MutableStateFlow(AnimeTracker.entries.filter { credentials(it) != null }.toSet())
     val sessions = connected.asStateFlow()
 
@@ -58,6 +57,16 @@ internal class AnimeTrackingAccounts(private val secure: TrackerTokenStore) {
         store(AnimeTracker.Mal, token.put("client_id", attempt.clientId).put("client_secret", secret))
     }
 
+    suspend fun verify(tracker: AnimeTracker) {
+        val valid = when (tracker) {
+            AnimeTracker.AniList -> credentials(tracker)?.text("access_token")?.let {
+                (aniList(it, "query { Viewer { id } }")?.optJSONObject("Viewer")?.optInt("id") ?: 0) > 0
+            } == true
+            AnimeTracker.Mal -> watch.verifyMal()
+        }
+        if (!valid) throw IOException("${tracker.label} could not verify this account.")
+    }
+
     suspend fun disconnect(tracker: AnimeTracker) = accountChanges.withLock { storeLocked(tracker, null) }
 
     suspend fun markWatched(item: MediaItem) {
@@ -65,70 +74,11 @@ internal class AnimeTrackingAccounts(private val secure: TrackerTokenStore) {
             for (tracker in connected.value) {
                 val progress = item.animeProgress(tracker) ?: continue
                 try {
-                    when (tracker) {
-                        AnimeTracker.AniList -> updateAniList(progress)
-                        AnimeTracker.Mal -> updateMal(progress)
-                    }
+                    watch.update(tracker, progress)
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: IOException) { /* The device's playback history remains available. */ }
             }
         }
-    }
-
-    private suspend fun updateAniList(progress: AnimeProgress) {
-        val token = credentials(AnimeTracker.AniList)?.text("access_token") ?: return
-        val variables = JSONObject().put("id", progress.id)
-        val media = aniList(token, "query (\$id: Int) { Media(id: \$id, type: ANIME) { episodes format mediaListEntry { progress status } } }", variables)
-            ?.optJSONObject("Media") ?: return
-        if (progress.movie && media.text("format") != "MOVIE") return
-        val entry = media.optJSONObject("mediaListEntry")
-        val watched = entry?.optInt("progress") ?: 0
-        val limit = media.optInt("episodes")
-        val episode = nextAnimeProgress(progress, watched, limit, entry?.text("status") == "COMPLETED") ?: return
-        variables.put("progress", episode)
-        val status = if (progress.movie) "COMPLETED" else if (entry == null) "CURRENT" else null
-        if (status != null) variables.put("status", status)
-        if (credentials(AnimeTracker.AniList)?.text("access_token") != token) return
-        aniList(token, "mutation (\$id: Int, \$progress: Int, \$status: MediaListStatus) { SaveMediaListEntry(mediaId: \$id, progress: \$progress, status: \$status) { id } }", variables)
-    }
-
-    private suspend fun updateMal(progress: AnimeProgress) {
-        val initial = credentials(AnimeTracker.Mal) ?: return
-        var access = initial.text("access_token") ?: return
-        val url = "https://api.myanimelist.net/v2/anime/" + progress.id
-        val info = Request.Builder().url(url + "?fields=media_type,num_episodes,my_list_status")
-        var reply = read(info.header("Authorization", "Bearer " + access).build())
-        if (reply.first == 401) {
-            access = refreshMal(initial) ?: return
-            reply = read(info.header("Authorization", "Bearer " + access).build())
-        }
-        if (reply.first !in 200..299) return
-        val body = reply.second ?: return
-        if (progress.movie && body.text("media_type") != "movie") return
-        val entry = body.optJSONObject("my_list_status")
-        val limit = body.optInt("num_episodes")
-        val watched = entry?.optInt("num_episodes_watched") ?: 0
-        val episode = nextAnimeProgress(progress, watched, limit, entry?.text("status") == "completed") ?: return
-        val fields = FormBody.Builder().add("num_watched_episodes", episode.toString())
-        if (progress.movie) fields.add("status", "completed") else if (entry == null) fields.add("status", "watching")
-        if (credentials(AnimeTracker.Mal)?.text("access_token") != access) return
-        read(Request.Builder().url(url + "/my_list_status").header("Authorization", "Bearer " + access)
-            .patch(fields.build()).build())
-    }
-
-    private suspend fun refreshMal(initial: JSONObject): String? = accountChanges.withLock {
-        val active = credentials(AnimeTracker.Mal) ?: return@withLock null
-        if (active.text("access_token") != initial.text("access_token")) return@withLock null
-        val refresh = active.text("refresh_token") ?: return@withLock null
-        val clientId = active.text("client_id") ?: return@withLock null
-        val secret = active.text("client_secret").orEmpty()
-        val body = FormBody.Builder().add("grant_type", "refresh_token").add("client_id", clientId)
-            .add("refresh_token", refresh)
-        if (secret.isNotBlank()) body.add("client_secret", secret)
-        val token = malToken(body.build()) ?: return@withLock null
-        if (token.text("refresh_token") == null) token.put("refresh_token", refresh)
-        storeLocked(AnimeTracker.Mal, token.put("client_id", clientId).put("client_secret", secret))
-        token.text("access_token")
     }
 
     private suspend fun aniList(token: String, query: String, arguments: JSONObject? = null): JSONObject? {

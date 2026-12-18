@@ -6,7 +6,6 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -23,10 +22,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun animeTrackingSettings(accounts: AnimeTrackingAccounts): LazyListScope.() -> Unit {
+internal fun animeTrackingSettings(accounts: AnimeTrackingAccounts): @Composable () -> Unit {
     val sessions by accounts.sessions.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var managing by remember { mutableStateOf<AnimeTracker?>(null) }
     var editing by remember { mutableStateOf<AnimeTracker?>(null) }
     var attempt by remember { mutableStateOf<MalAuthorization?>(null) }
     var client by remember { mutableStateOf("") }
@@ -66,7 +66,7 @@ internal fun animeTrackingSettings(accounts: AnimeTrackingAccounts): LazyListSco
                     } else {
                         Text(appStringResource(R.string.app_text_register_the_anilist_pin_redirect_for_this_client))
                         SelectionContainer { Text("https://anilist.co/api/v2/oauth/pin") }
-                        TextButton(enabled = validClient, onClick = {
+                        DialogActionButton(enabled = validClient, onClick = {
                             val url = aniListPinUrl(client.trim())
                             requireLink = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.isFailure
                         }, modifier = Modifier.tvFocusHighlight()) { Text(appStringResource(R.string.app_text_open_anilist)) }
@@ -78,7 +78,7 @@ internal fun animeTrackingSettings(accounts: AnimeTrackingAccounts): LazyListSco
                 }
             },
             confirmButton = {
-                TextButton(enabled = validClient && (mal || pin.isNotBlank()), onClick = {
+                DialogActionButton(enabled = validClient && (mal || pin.isNotBlank()), onClick = {
                     editing = null
                     if (mal) {
                         attempt = MalAuthorization.start(client.trim())
@@ -90,7 +90,7 @@ internal fun animeTrackingSettings(accounts: AnimeTrackingAccounts): LazyListSco
                     }
                 }, modifier = Modifier.tvFocusHighlight()) { Text(appStringResource(R.string.setup_next)) }
             },
-            dismissButton = { TextButton(onClick = { editing = null; pin = ""; secret = "" }) { Text(appStringResource(R.string.nuvora_cancel)) } },
+            dismissButton = { DialogActionButton(onClick = { editing = null; pin = ""; secret = "" }) { Text(appStringResource(R.string.nuvora_cancel)) } },
         )
     }
     attempt?.let { current ->
@@ -102,29 +102,28 @@ internal fun animeTrackingSettings(accounts: AnimeTrackingAccounts): LazyListSco
             submit { accounts.connectMal(current, response, clientSecret) }
         }
     }
+    managing?.let { tracker ->
+        ConnectedAccountDialog(tracker.label, close = { managing = null },
+            verify = { accounts.verify(tracker) }, disconnect = { accounts.disconnect(tracker) })
+    }
     return {
-        if (busy) item(key = "anime-tracking-working") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-        error?.let { message -> item(key = "anime-tracking-error") { Text(message, color = MaterialTheme.colorScheme.error) } }
-        AnimeTracker.entries.forEach { tracker ->
-            item(key = "anime-tracking-" + tracker.name) {
-                val connected = tracker in sessions
-                ListItem(
-                    headlineContent = { Text(tracker.label) },
-                    supportingContent = { Text(if (connected) "Connected" else "Sync anime progress") },
-                    trailingContent = {
-                        TextButton(enabled = !busy, modifier = Modifier.tvFocusHighlight(), onClick = {
-                            if (connected) submit { accounts.disconnect(tracker) }
-                            else {
-                                client = accounts.clientId(tracker)
-                                pin = ""
-                                secret = ""
-                                error = null
-                                requireLink = false
-                                editing = tracker
-                            }
-                        }) { Text(if (connected) "Disconnect" else "Connect") }
-                    },
-                )
+        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp)) }
+        AnimeTracker.entries.forEachIndexed { index, tracker ->
+            val connected = tracker in sessions
+            if (index > 0) HorizontalDivider()
+            SettingsTile(tracker.label, if (connected) "Connected" else "Sync anime progress") {
+                if (!busy) {
+                    if (connected) managing = tracker
+                    else {
+                        client = accounts.clientId(tracker)
+                        pin = ""
+                        secret = ""
+                        error = null
+                        requireLink = false
+                        editing = tracker
+                    }
+                }
             }
         }
     }

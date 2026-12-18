@@ -21,8 +21,13 @@ internal fun HistoryItem.catalogEpisodeSelection(): TmdbEpisodeSelection? {
     )
 }
 
-internal fun HistoryItem.savedStream(): StreamResult? =
-    stream ?: lastStreamUrl?.takeIf(String::isNotBlank)?.let { StreamResult(it, "Last played") }
+internal fun HistoryItem.savedStream(): StreamResult? {
+    val saved = stream ?: lastStreamUrl?.takeIf(String::isNotBlank)?.let { StreamResult(it, "Last played") }
+        ?: return null
+    return if (saved.url.startsWith("file:", ignoreCase = true) ||
+        saved.url.startsWith("content:", ignoreCase = true)
+    ) saved.copy(appLocalMedia = true) else saved
+}
 
 internal fun HistoryItem.parentItem(): MediaItem {
     val media = item
@@ -41,6 +46,10 @@ internal fun HistoryItem.resumeEpisode(episodes: List<MediaEpisode>): MediaEpiso
     val targetNumber = episode ?: item.playbackEpisode
     val token = resumeEpisodeToken
     if (token != null) {
+        if (item.source == "cloudstream" && targetNumber != null && targetNumber <= 0) {
+            val matching = episodes.filter { it.url == token && (targetSeason == null || it.season == targetSeason) }
+            return matching.singleOrNull() ?: matching.singleOrNull { it.name == episodeTitle }
+        }
         episodes.firstOrNull { it.url == token &&
             (targetSeason == null || it.season == targetSeason) &&
             (targetNumber == null || it.episode == targetNumber)
@@ -52,6 +61,89 @@ internal fun HistoryItem.resumeEpisode(episodes: List<MediaEpisode>): MediaEpiso
 
 internal fun StreamResult.isUnencrypted() = drmKey == null && drmKid == null && licenseUrl == null && drmScheme == null
 
+internal fun quickHistoryPlayback(
+    entry: HistoryItem,
+    providers: ProviderRepository,
+    catalog: ProviderCatalog,
+    addons: AddonRepository,
+    nuvio: NuvioRepository,
+    runtime: NuvioRuntime,
+    artwork: TmdbService,
+    nuvioKey: String,
+): PlaybackLaunch? {
+    val saved = entry.savedStream()?.takeIf { !it.appLocalMedia && it.canPlayInApp() } ?: return null
+    val parent = entry.parentItem()
+    val token = entry.resumeEpisodeToken
+    val isEpisode = token != null && (entry.episode != null || entry.item.playbackEpisode != null)
+    val episode = if (isEpisode) MediaEpisode.from(org.json.JSONObject().put("url", token)
+        .put("name", entry.episodeTitle).put("season", entry.season ?: entry.item.playbackSeason)
+        .put("episode", entry.episode ?: entry.item.playbackEpisode).put("posterUrl", entry.episodePosterUrl)
+        .put("headers", org.json.JSONObject(entry.episodePosterHeaders))) else null
+    suspend fun title(): ProviderTitle? {
+        providers.restore()
+        val registered = providers.registeredProviders()
+        val provider = registered.firstOrNull { it.key == parent.syncData["providerKey"] }
+            ?: registered.firstOrNull { it.name == parent.provider } ?: return null
+        return ProviderTitle(provider, parent.title, parent.url, parent.posterUrl.ifBlank { null }, parent.kind, parent.year)
+    }
+    val sourceFamily = parent.syncData["nuvoraDiscovery"] ?: parent.source
+    fun addonMedia(): AddonMedia? {
+        addons.bookmarkedMedia(parent)?.let { return it }
+        val owner = addons.installed.value.firstOrNull { it.enabled && it.streamOrigin == saved.addonOrigin } ?: return null
+        val id = parent.imdbId ?: parent.tmdbId?.let { "tmdb:$it" }
+            ?: parent.syncData["anilist"]?.let { "anilist:$it" } ?: return null
+        return AddonMedia(owner, if (parent.kind == MediaKind.movie) "movie" else "series", id, parent)
+    }
+    val sources: (suspend (MediaEpisode?, Boolean) -> List<StreamResult>)? = when (sourceFamily) {
+        "cloudstream" -> ({ selected, refresh ->
+            val providerTitle = title()
+            val data = selected?.url ?: token ?: providerTitle?.let { catalog.details(it).movieData }
+            if (providerTitle != null && data != null) catalog.sources(providerTitle, data, refresh)
+            else emptyList()
+        })
+        "stremio" -> ({ selected, refresh ->
+            val media = addonMedia()
+            if (media == null) emptyList()
+            else {
+                val season = selected?.season ?: entry.season
+                val number = selected?.episode ?: entry.episode
+                val data = if (parent.source == "stremio") selected?.url ?: token ?: media.id
+                    else if (season == null || number == null) media.id else "${media.id}:$season:$number"
+                if (saved.addonOrigin != null) addons.originSources(media, data, season, number, saved, refresh)
+                else addons.ownSources(media, data, season, number)
+            }
+        })
+        "nuvio" -> ({ selected, _ ->
+            val original = parent.toTmdbTitle()
+            val mapped = original?.let { artwork.resolveNuvioTitle(it, nuvioKey) }
+            if (mapped == null) emptyList() else {
+                val matches = nuvio.repositories.value.sourceScrapers(mapped.kind)
+                    .filter { (_, scraper) -> scraper.name == saved.providerName }
+                scanNuvioSources(matches) { (repo, scraper) ->
+                    runtime.sources(nuvio.code(repo, scraper), scraper, mapped,
+                        selected?.season ?: entry.season, selected?.episode ?: entry.episode, nuvio.options(repo, scraper), nuvioKey)
+                }
+            }
+        })
+        else -> null
+    }
+    val hydrate: (suspend () -> List<MediaEpisode>)? = when {
+        !isEpisode -> null
+        parent.source == "cloudstream" -> ({ title()?.let { catalog.details(it).item.episodes }.orEmpty() })
+        parent.source == "stremio" -> ({ addons.bookmarkedMedia(parent)?.let { addons.describe(it).second.map(AddonEpisode::toMediaEpisode) }.orEmpty() })
+        else -> null
+    }
+    return PlaybackLaunch(entry.item, saved, initialEpisode = episode, episodeListComplete = hydrate == null,
+        startPositionMs = entry.position, explicitResume = true, skipFindingScreen = true,
+        hydrateEpisodes = hydrate, retrySavedSourceOnFailure = sources != null,
+        additionalSources = sources?.takeUnless { saved.appLocalMedia }?.let { load ->
+            { load(episode, false).filter(StreamResult::canPlayInApp) }
+        },
+        autoLoadAdditionalSources = sources != null && !saved.appLocalMedia,
+        refreshSources = sources?.let { load -> { selected, _ -> load(selected, true) } },
+        resolveEpisodeSources = sources?.let { load -> { selected -> load(selected, false).filter(StreamResult::canPlayInApp) } })
+}
+
 internal suspend fun resolveHistoryPlayback(
     entry: HistoryItem,
     providers: ProviderRepository,
@@ -61,10 +153,10 @@ internal suspend fun resolveHistoryPlayback(
     preference: QualityPreference,
     filter: QualityFilterMode,
 ): PlaybackLaunch? {
-    val saved = entry.savedStream()
+    val saved = entry.savedStream()?.takeUnless { it.appLocalMedia }
     val local = attemptResume { downloads.entries().findForItem(entry.item.url)?.offlineStream() }
-    if (local != null) return PlaybackLaunch(entry.item, local)
-    if (saved?.appLocalMedia == true) return PlaybackLaunch(entry.item, saved)
+    if (local != null) return PlaybackLaunch(entry.item, local, startPositionMs = entry.position,
+        explicitResume = true, skipFindingScreen = true)
     val parent = entry.parentItem()
     val isEpisode = entry.episode != null || entry.item.playbackEpisode != null || entry.resumeEpisodeToken != null
     val refreshed = withTimeoutOrNull(15_000) {
@@ -98,7 +190,8 @@ internal suspend fun resolveHistoryPlayback(
             }
         }
     }
-    return refreshed ?: saved?.takeIf(StreamResult::canPlayInApp)?.let { PlaybackLaunch(entry.item, it) }
+    return (refreshed ?: saved?.takeIf(StreamResult::canPlayInApp)?.let { PlaybackLaunch(entry.item, it) })
+        ?.copy(startPositionMs = entry.position, explicitResume = true)
 }
 
 private suspend fun prepareResume(
