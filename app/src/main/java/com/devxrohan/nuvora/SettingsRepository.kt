@@ -181,6 +181,11 @@ internal class SettingsRepository(context: Context) {
     fun setSubtitleRaise(value: Float) = edit { putFloat("subtitle_raise", value.coerceIn(0f, 0.2f)) }
     fun setSubtitleLanguage(value: String) = edit { putString("subtitle_search_language", value.ifBlank { "en" }) }
     fun setExploreMode(value: ExploreMode) = edit { putString("explore_mode_type", value.name) }
+    fun usesCatalogPreviewHome(): Boolean = preferences.getBoolean("catalog_preview_home", false)
+    fun setCatalogPreviewHome(mode: ExploreMode?) = edit {
+        putBoolean("catalog_preview_home", mode != null)
+        if (mode != null) putString("explore_mode_type", mode.name)
+    }
     fun setAnimeTitleLanguage(value: AnimeTitleLanguage) = edit { putString("anime_title_language", value.name) }
     fun setExploreLanguage(value: String) = edit { putString("explore_language", value) }
     fun setDownloadConcurrency(value: Int) {

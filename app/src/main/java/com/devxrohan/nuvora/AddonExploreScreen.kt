@@ -56,7 +56,8 @@ internal fun AddonExploreScreen(
     val activeCatalogs = if (main == null) available else available.filter { it.addon.streamOrigin == main.streamOrigin }
     var genre by rememberSaveable(mainKey) { mutableStateOf<String?>(null) }
     var year by rememberSaveable(mainKey) { mutableStateOf<String?>(null) }
-    var filter by rememberSaveable { mutableStateOf("Genre") }
+    val picker = BuildConfig.CATALOG_PREVIEW == "picker"
+    var filter by rememberSaveable { mutableStateOf(if (picker) "Catalog" else "Genre") }
     val years = remember(activeCatalogs) { activeCatalogs.flatMap { it.catalog.years }.distinct().sortedDescending() }
     val genres = remember(activeCatalogs) { activeCatalogs.flatMap { it.catalog.genres }.distinct().sorted() }
     val rows = remember(activeCatalogs, genre, year) {
@@ -117,7 +118,7 @@ internal fun AddonExploreScreen(
         }
         CatalogBrowseFrame(state, heroAtTop = rows.isNotEmpty(), actions = {
             ExploreCatalogSelector(ExploreMode.stremio, pickMode) {
-                if (available.isNotEmpty()) {
+                if (!picker && available.isNotEmpty()) {
                     Text(appStringResource(R.string.stremio_main_catalog), style = MaterialTheme.typography.titleSmall)
                     ExploreInlineChoices(listOf("" to appStringResource(R.string.stremio_all_catalogs)) + mainOptions.map { it.streamOrigin to it.name },
                         main?.streamOrigin.orEmpty()) { store.setMainCatalog(it.ifBlank { null }) }
@@ -126,19 +127,31 @@ internal fun AddonExploreScreen(
                     }
                 }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (genres.isNotEmpty()) item {
+                    if (picker) item {
+                        CatalogChoiceChip(filter == "Catalog", { filter = "Catalog" },
+                            label = { Text(main?.name ?: appStringResource(R.string.stremio_main_catalog)) })
+                    }
+                    if (picker || genres.isNotEmpty()) item {
                         CatalogChoiceChip(filter == "Genre", { filter = "Genre" }, label = { Text(genre ?: "All genres") })
                     }
-                    if (years.isNotEmpty()) item {
+                    if (picker || years.isNotEmpty()) item {
                         CatalogChoiceChip(filter == "Year", { filter = "Year" }, label = { Text(year ?: "Year") })
                     }
                 }
-                if (years.isNotEmpty() && (filter == "Year" || genres.isEmpty())) {
+                if (picker && filter == "Catalog") {
+                    ExploreInlineChoices(listOf("" to appStringResource(R.string.stremio_all_catalogs)) +
+                        mainOptions.map { it.streamOrigin to it.name }, main?.streamOrigin.orEmpty()) {
+                        store.setMainCatalog(it.ifBlank { null })
+                    }
+                    if (main != null && main.catalogs.none { it.searchable && it.requiredOptions.all { option -> option == "search" } }) {
+                        Text(appStringResource(R.string.stremio_catalog_browse_only), style = MaterialTheme.typography.bodySmall)
+                    }
+                } else if (if (picker) filter == "Year" else years.isNotEmpty() && (filter == "Year" || genres.isEmpty())) {
                     YearChoices(listOf("" to "All years") + years.map { it to it }, year.orEmpty()) {
                         year = it.ifBlank { null }
                         if (year != null) genre = null
                     }
-                } else if (genres.isNotEmpty()) {
+                } else if (picker || genres.isNotEmpty()) {
                     ExploreInlineChoices(listOf("" to "All genres") + genres.map { it to it }, genre.orEmpty()) {
                         genre = it.ifBlank { null }
                         if (genre != null) year = null

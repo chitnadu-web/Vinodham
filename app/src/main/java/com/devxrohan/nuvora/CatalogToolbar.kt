@@ -28,7 +28,7 @@ private const val WordmarkAspectRatio = 600f / 180f
 internal fun CatalogBrowseFrame(
     listState: LazyListState,
     heroAtTop: Boolean,
-    title: String? = appStringResource(R.string.nuvora_explore),
+    title: String? = if (BuildConfig.CATALOG_PREVIEW == "picker") null else appStringResource(R.string.nuvora_explore),
     actions: @Composable () -> Unit,
     content: @Composable (topPadding: Dp) -> Unit,
 ) {
@@ -136,13 +136,18 @@ internal fun CatalogSelector(label: String, open: () -> Unit) {
 @Composable
 internal fun ExploreCatalogSelector(mode: ExploreMode, pick: (ExploreMode) -> Unit, filters: (@Composable () -> Unit)? = null) {
     var choosing by remember { mutableStateOf(false) }
+    val sourcePicker = LocalHomeSourcePicker.current
+    fun setChoosing(open: Boolean) {
+        if (sourcePicker != null) sourcePicker.setOpen(open) else choosing = open
+    }
     val choices = previewCatalogs
     val providers = LocalPreviewProviderHome.current
-    CatalogSelector(choices.first { it.first == mode }.second) { choosing = true }
-    if (!choosing) return
+    CatalogSelector(choices.first { it.first == mode }.second) { setChoosing(true) }
+    if (!(sourcePicker?.open ?: choosing)) return
     val content: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (sourcePicker != null) HomeSourceTabs(mode, sourcePicker.select)
+            else FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (providers != null) CatalogChoiceChip(false, { choosing = false; providers() },
                     label = { Text("Providers") })
                 choices.forEach { (option, name) ->
@@ -157,11 +162,12 @@ internal fun ExploreCatalogSelector(mode: ExploreMode, pick: (ExploreMode) -> Un
             }
         }
     }
-    if (usesTelevisionLayout()) AlertDialog(onDismissRequest = { choosing = false }, title = { Text(appStringResource(R.string.app_text_explore_catalog)) },
-        text = content, confirmButton = { DialogActionButton(onClick = { choosing = false }) { Text(appStringResource(R.string.ui_setup_done)) } })
-    else ModalBottomSheet(onDismissRequest = { choosing = false },
+    val title = appStringResource(if (sourcePicker != null) R.string.app_text_select_provider else R.string.app_text_explore_catalog)
+    if (usesTelevisionLayout()) AlertDialog(onDismissRequest = { setChoosing(false) }, title = { Text(title) },
+        text = content, confirmButton = { DialogActionButton(onClick = { setChoosing(false) }) { Text(appStringResource(R.string.ui_setup_done)) } })
+    else ModalBottomSheet(onDismissRequest = { setChoosing(false) },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Text(appStringResource(R.string.app_text_explore_catalog), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleLarge)
+        Text(title, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleLarge)
         content()
     }
 }

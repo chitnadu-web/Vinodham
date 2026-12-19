@@ -317,7 +317,11 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                        notifyExtensionUpdates: (List<String>) -> Unit, setPlaybackActive: (Boolean) -> Unit) {
     val notices = LocalAppNotices.current
     var openTmdbKeyOnEntry by rememberSaveable { mutableStateOf(false) }
-    var page by rememberSaveable { mutableStateOf(if (settings.startScreen == StartScreen.Library) Destination.Watchlist
+    val pickerPreview = BuildConfig.CATALOG_PREVIEW == "picker"
+    var catalogHome by rememberSaveable { mutableStateOf(pickerPreview && repository.usesCatalogPreviewHome()) }
+    val homePage = if (catalogHome) Destination.Explore else Destination.Home
+    var sourcePickerOpen by remember { mutableStateOf(false) }
+    var page by rememberSaveable { mutableStateOf(if (catalogHome) homePage else if (settings.startScreen == StartScreen.Library) Destination.Watchlist
         else Destination.valueOf(settings.startScreen.name)) }
     var libraryReturn by rememberSaveable { mutableStateOf(Destination.Home.name) }
     var libraryPushed by rememberSaveable { mutableStateOf(false) }
@@ -958,8 +962,8 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
     }
     BackHandler(subpage || inLibrary, onBack = ::backFromChild)
     BackHandler(page == Destination.Search && searchFromHome, onBack = ::returnToHomeFromSearch)
-    BackHandler(page != Destination.Home && !subpage && !inLibrary && !(page == Destination.Search && searchFromHome)) {
-        page = Destination.Home
+    BackHandler(page != homePage && !subpage && !inLibrary && !(page == Destination.Search && searchFromHome)) {
+        page = homePage
     }
     val tvDetailsOpen = television &&
         (selected != null || providerTitle != null || addonTitle != null)
@@ -972,8 +976,16 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
             libraryPushed = false
             searchFromHome = false
             focusHomeSearchButton = false
-            page = it
+            sourcePickerOpen = false
+            page = if (it == Destination.Home) homePage else it
         }
+        val sourcePicker = if (pickerPreview && page in setOf(Destination.Home, Destination.Explore)) {
+            HomeSourcePicker(sourcePickerOpen, { sourcePickerOpen = it }) { mode ->
+                repository.setCatalogPreviewHome(mode)
+                catalogHome = mode != null
+                page = if (catalogHome) Destination.Explore else Destination.Home
+            }
+        } else null
         val openPreviewCatalog: (ExploreMode) -> Unit = { mode ->
             repository.setExploreMode(mode)
             pick(Destination.Explore)
@@ -1034,6 +1046,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                         LocalTelevisionRailFocus provides railFocus.takeIf { television },
                         LocalPreviewCatalogPicker provides openPreviewCatalog.takeIf { previewEnabled },
                         LocalPreviewProviderHome provides returnToProviders.takeIf { previewEnabled },
+                        LocalHomeSourcePicker provides sourcePicker,
                     ) {
                         Column(Modifier.weight(1f).fillMaxWidth().pageEntrance(route).then(inset)) {
                             if (showTitle) TopAppBar(

@@ -97,6 +97,10 @@ internal fun ProviderBrowseScreen(
     var moveToResults by remember { mutableStateOf(false) }
     var selected by rememberSaveable { mutableStateOf(if (search) null else store.homeProviderKey()) }
     var choosing by remember { mutableStateOf(false) }
+    val sourcePicker = LocalHomeSourcePicker.current.takeUnless { search }
+    fun setChoosing(open: Boolean) {
+        if (sourcePicker != null) sourcePicker.setOpen(open) else choosing = open
+    }
     var filtersOpen by remember { mutableStateOf(false) }
     var chosenProviders by rememberSaveable { mutableStateOf<ArrayList<String>?>(null) }
     var providerResults by remember { mutableStateOf(RankedProviderSearch(emptyList(), emptyList())) }
@@ -483,7 +487,7 @@ internal fun ProviderBrowseScreen(
         } else CatalogBrowseFrame(listState, hero.isNotEmpty() || initialLoading, title = null,
             actions = {
                 CatalogSelector(active?.name ?: "Provider") {
-                    if (providers.isEmpty() && BuildConfig.CATALOG_PREVIEW != "picker") openProviders() else choosing = true
+                    if (providers.isEmpty() && sourcePicker == null) openProviders() else setChoosing(true)
                 }
                 if (BuildConfig.CATALOG_PREVIEW == "header" && previewPicker != null) PreviewCatalogButton(previewPicker)
                 homeSearchAction()
@@ -495,10 +499,10 @@ internal fun ProviderBrowseScreen(
         setProviders = if (homeSearchOnly) null else { keys -> chosenProviders = keys?.let { ArrayList(it) } },
         scopedProvider = scopedProvider?.let { SearchProviderOption(it.key, it.name, it.iconUrl) }, artwork = artwork,
         providerOrder = searchProviderOrder, setProviderOrder = { searchHistory.setProviderOrder(it) })
-    if (choosing) ProviderPicker(
+    if (sourcePicker?.open ?: choosing) ProviderPicker(
         providers, active, artwork, remote, pins, store::toggleHomePin, store, installed,
         settingsApplied = { plugin -> if (active?.file == plugin.file) retry++ },
-        close = { choosing = false },
+        close = { setChoosing(false) },
     ) {
         if (!search && it != null && it.key == active?.key) {
             if (activeRevision == null) browseScope.launch { store.retryProvider(it); retry++ }
@@ -507,7 +511,7 @@ internal fun ProviderBrowseScreen(
         if (!search) browseScope.launch { listState.scrollToItem(0) }
         selected = it?.key
         if (!search) store.setHomeProviderKey(selected)
-        choosing = false
+        setChoosing(false)
     }
 }
 
@@ -526,7 +530,7 @@ private fun ProviderPicker(
     close: () -> Unit,
     choose: (ProviderRef?) -> Unit,
 ) {
-    val catalogPicker = LocalPreviewCatalogPicker.current
+    val sourcePicker = LocalHomeSourcePicker.current
     val owners = remember(installed) {
         installed.filter { it.hasSettings && it.error == null }.associateBy(InstalledPlugin::file)
     }
@@ -548,11 +552,10 @@ private fun ProviderPicker(
                         Text(it, Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                             color = MaterialTheme.colorScheme.error)
                     }
-                    if (BuildConfig.CATALOG_PREVIEW == "picker" && catalogPicker != null) {
-                        Text("Catalogs", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.titleMedium)
-                        PreviewCatalogChips { mode -> close(); catalogPicker(mode) }
+                    if (sourcePicker != null) {
+                        HomeSourceTabs(null, sourcePicker.select)
                     }
-                    ProviderPickerContent(providers, active, artwork, remote, pins, togglePin, owners,
+                    ProviderPickerContent(providers, active, artwork, remote, pins, togglePin, owners, sourcePicker == null,
                         openSettings = { plugin ->
                             error = null
                             editing = CloudStreamScreen.Settings(plugin)
@@ -580,12 +583,12 @@ private fun ProviderPicker(
 @Composable
 private fun ProviderPickerContent(
     providers: List<ProviderRef>, active: ProviderRef?, artwork: TmdbService, remote: Boolean,
-    pins: Set<String>, togglePin: (String) -> Unit, owners: Map<java.io.File, InstalledPlugin>,
+    pins: Set<String>, togglePin: (String) -> Unit, owners: Map<java.io.File, InstalledPlugin>, focusFilters: Boolean,
     openSettings: (InstalledPlugin) -> Unit, choose: (ProviderRef?) -> Unit,
 ) {
     var category by rememberSaveable { mutableStateOf(CatalogSearchFilter.All) }
     val initialFocus = remember { FocusRequester() }
-    LaunchedEffect(remote) { if (remote) initialFocus.requestFocus() }
+    LaunchedEffect(remote, focusFilters) { if (remote && focusFilters) initialFocus.requestFocus() }
     Column {
         val matches = providers.filter { category.accepts(it) }.sortedByDescending { it.key in pins }
         LazyColumn(Modifier.heightIn(max = if (remote) 240.dp else 400.dp).focusGroup(),
