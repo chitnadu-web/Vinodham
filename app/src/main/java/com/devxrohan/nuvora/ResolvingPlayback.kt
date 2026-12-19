@@ -49,6 +49,7 @@ internal class PendingPlayback(
     val returnToDetail: ((PlaybackLaunch) -> Unit)?,
     val chooseSource: Boolean = false,
 ) {
+    var openedPlayer by mutableStateOf(false)
     var prepared by mutableStateOf<PlaybackLaunch?>(null)
     var candidates by mutableStateOf(emptyList<StreamResult>())
     var scanning by mutableStateOf(false)
@@ -89,11 +90,11 @@ internal class PendingPlayback(
 
 @Composable
 internal fun ResolvingPlayback(request: PendingPlayback, artwork: TmdbService, scanScope: CoroutineScope,
-    providerIcon: (StreamResult) -> String?, close: () -> Unit, play: (PlaybackLaunch) -> Unit) {
+    providerIcon: (StreamResult) -> String?, close: () -> Unit, handingOff: Boolean = false,
+    play: (PlaybackLaunch) -> Unit) {
     var failure by remember(request) { mutableStateOf(false) }
     var attempt by remember(request) { mutableIntStateOf(0) }
     var closing by remember(request) { mutableStateOf(false) }
-    var openingPlayer by remember(request) { mutableStateOf(false) }
     val candidates = request.candidates
     val owner = LocalContext.current.findActivity() as? androidx.lifecycle.LifecycleOwner
     LaunchedEffect(request, attempt, owner, closing) {
@@ -136,7 +137,7 @@ internal fun ResolvingPlayback(request: PendingPlayback, artwork: TmdbService, s
             awaitCancellation()
         }
     }
-    val transition = remember(request) { androidx.compose.animation.core.Animatable(0f) }
+    val transition = remember(request) { androidx.compose.animation.core.Animatable(if (request.openedPlayer) 1f else 0f) }
     LaunchedEffect(request, closing) {
         if (!request.chooseSource) return@LaunchedEffect
         transition.animateTo(if (closing) 0f else 1f,
@@ -158,16 +159,14 @@ internal fun ResolvingPlayback(request: PendingPlayback, artwork: TmdbService, s
         val visibleGroups = groups.filterKeys { request.provider == null || request.provider == it }
         val remote = usesTelevisionLayout()
         val backFocus = remember { FocusRequester() }
-        Dialog(onDismissRequest = { if (!openingPlayer) closing = true },
+        Dialog(onDismissRequest = { if (!handingOff) closing = true },
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
             val view = LocalView.current
             SideEffect {
                 (view.parent as? DialogWindowProvider)?.window?.let { window ->
                     window.setWindowAnimations(0)
                     window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                    window.setBackgroundDrawableResource(
-                        if (openingPlayer) android.R.color.black else android.R.color.transparent,
-                    )
+                    window.setBackgroundDrawableResource(android.R.color.black)
                 }
             }
             LaunchedEffect(remote) {
@@ -176,111 +175,105 @@ internal fun ResolvingPlayback(request: PendingPlayback, artwork: TmdbService, s
                     runCatching { backFocus.requestFocus() }
                 }
             }
-            BackHandler { if (!openingPlayer) closing = true }
-            if (openingPlayer) {
-                Box(Modifier.fillMaxSize().background(Color.Black))
-            } else {
-                Box(Modifier.fillMaxSize()
-                    .focusGroup()
-                    .graphicsLayer {
-                        alpha = transition.value
-                        translationX = 18.dp.toPx() * (1f - transition.value)
+            BackHandler { if (!handingOff) closing = true }
+            Box(Modifier.fillMaxSize()
+                .focusGroup()
+                .graphicsLayer {
+                    alpha = transition.value
+                    translationX = 18.dp.toPx() * (1f - transition.value)
+                }
+                .background(Color.Black).safeDrawingPadding()) {
+                Column(Modifier.align(Alignment.Center).fillMaxHeight().widthIn(max = 760.dp).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val item = ready?.item ?: request.item
+                    PlayerIcon(R.drawable.ic_player_back, appStringResource(R.string.setup_previous),
+                        modifier = Modifier.focusRequester(backFocus)) { closing = true }
+                    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                        Box(Modifier.fillMaxWidth().height(if (remote) 148.dp else 136.dp)) {
+                            TmdbArtwork(item.bannerUrl ?: item.posterUrl.takeIf(String::isNotBlank),
+                                wide = true, catalog = artwork, modifier = Modifier.matchParentSize(), headers = item.headers)
+                            Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+                                listOf(Color.Transparent, Color.Black.copy(alpha = .88f)),
+                            )))
+                            Text(item.title, Modifier.align(Alignment.BottomStart).padding(14.dp),
+                                color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.titleLarge)
+                        }
                     }
-                    .background(Color.Black).safeDrawingPadding()) {
-                    Column(Modifier.align(Alignment.Center).fillMaxHeight().widthIn(max = 760.dp).padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val item = ready?.item ?: request.item
-                        PlayerIcon(R.drawable.ic_player_back, appStringResource(R.string.setup_previous),
-                            modifier = Modifier.focusRequester(backFocus)) { closing = true }
-                        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                            Box(Modifier.fillMaxWidth().height(if (remote) 148.dp else 136.dp)) {
-                                TmdbArtwork(item.bannerUrl ?: item.posterUrl.takeIf(String::isNotBlank),
-                                    wide = true, catalog = artwork, modifier = Modifier.matchParentSize(), headers = item.headers)
-                                Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-                                    listOf(Color.Transparent, Color.Black.copy(alpha = .88f)),
-                                )))
-                                Text(item.title, Modifier.align(Alignment.BottomStart).padding(14.dp),
-                                    color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.titleLarge)
+                    val searching = request.scanning || ready == null && !failure
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val rotation = if (searching) {
+                            androidx.compose.animation.core.rememberInfiniteTransition(label = "Source refresh")
+                                .animateFloat(0f, 360f, androidx.compose.animation.core.infiniteRepeatable(
+                                    androidx.compose.animation.core.tween(1000, easing = androidx.compose.animation.core.LinearEasing)
+                                ), label = "Source refresh rotation").value
+                        } else 0f
+                        IconButton(onClick = ::refresh, enabled = !searching,
+                            modifier = Modifier.size(44.dp).background(Color(0xFF26272A),
+                                androidx.compose.foundation.shape.CircleShape).tvIconFocus()) {
+                            Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_action_refresh),
+                                appStringResource(R.string.setup_retry), Modifier.size(24.dp).rotate(rotation),
+                                tint = Color.White)
+                        }
+                        LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            item {
+                                FilterChip(request.provider == null, onClick = { request.provider = null },
+                                    label = { Text("All providers") }, modifier = Modifier.tvFocusHighlight())
+                            }
+                            items(groups.keys.toList(), key = { it }) { key ->
+                                val first = groups.getValue(key).first()
+                                FilterChip(request.provider == key, onClick = { request.provider = key },
+                                    label = { Text(first.providerName) },
+                                    leadingIcon = { ProviderBadge(first.providerName, providerIcon(first), artwork, Modifier.size(21.dp)) },
+                                    modifier = Modifier.tvFocusHighlight())
                             }
                         }
-                        val searching = request.scanning || ready == null && !failure
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            val rotation = if (searching) {
-                                androidx.compose.animation.core.rememberInfiniteTransition(label = "Source refresh")
-                                    .animateFloat(0f, 360f, androidx.compose.animation.core.infiniteRepeatable(
-                                        androidx.compose.animation.core.tween(1000, easing = androidx.compose.animation.core.LinearEasing)
-                                    ), label = "Source refresh rotation").value
-                            } else 0f
-                            IconButton(onClick = ::refresh, enabled = !searching,
-                                modifier = Modifier.size(44.dp).background(Color(0xFF26272A),
-                                    androidx.compose.foundation.shape.CircleShape).tvIconFocus()) {
-                                Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_action_refresh),
-                                    appStringResource(R.string.setup_retry), Modifier.size(24.dp).rotate(rotation),
-                                    tint = Color.White)
+                    }
+                    if (request.scanning || ready == null && !failure) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (failure && ready == null) {
+                        Text(appStringResource(R.string.app_text_no_playable_link_found), color = Color.White)
+                    }
+                    LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        visibleGroups.forEach { (origin, sources) ->
+                            item(key = "heading:$origin") {
+                                Text(sources.first().providerName, Modifier.padding(start = 4.dp, top = 4.dp),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                item {
-                                    FilterChip(request.provider == null, onClick = { request.provider = null },
-                                        label = { Text("All providers") }, modifier = Modifier.tvFocusHighlight())
-                                }
-                                items(groups.keys.toList(), key = { it }) { key ->
-                                    val first = groups.getValue(key).first()
-                                    FilterChip(request.provider == key, onClick = { request.provider = key },
-                                        label = { Text(first.providerName) },
-                                        leadingIcon = { ProviderBadge(first.providerName, providerIcon(first), artwork, Modifier.size(21.dp)) },
-                                        modifier = Modifier.tvFocusHighlight())
-                                }
-                            }
-                        }
-                        if (request.scanning || ready == null && !failure) LinearProgressIndicator(Modifier.fillMaxWidth())
-                        if (failure && ready == null) {
-                            Text(appStringResource(R.string.app_text_no_playable_link_found), color = Color.White)
-                        }
-                        LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            visibleGroups.forEach { (origin, sources) ->
-                                item(key = "heading:$origin") {
-                                    Text(sources.first().providerName, Modifier.padding(start = 4.dp, top = 4.dp),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                items(sources, key = { "${it.addonOrigin ?: it.providerName}\u0000${it.url}\u0000${it.headers.toSortedMap()}" }) { stream ->
-                                    val label = playerSourceLabel(stream)
-                                    Surface(
-                                        onClick = {
-                                            if (ready == null || closing || openingPlayer) return@Surface
-                                            openingPlayer = true
-                                            (view.parent as? DialogWindowProvider)?.window?.setBackgroundDrawableResource(android.R.color.black)
-                                            view.alpha = 0f
-                                            play(ready.copy(stream = stream, candidates = candidates,
-                                                skipFindingScreen = true, selectedSourceOnly = true, refreshSources = null,
-                                                additionalSources = null,
-                                                streamAdditionalSources = if (request.scanning) ({ emit ->
-                                                    snapshotFlow { request.candidates to request.scanning }.first { (links, running) ->
-                                                        emit(links)
-                                                        !running
-                                                    }
-                                                }) else null,
-                                                autoLoadAdditionalSources = request.scanning))
-                                        },
-                                        modifier = Modifier.fillMaxWidth().heightIn(min = 58.dp).tvFocusHighlight(),
-                                        shape = MaterialTheme.shapes.medium,
-                                        color = MaterialTheme.colorScheme.surfaceContainer,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .65f)),
-                                    ) {
-                                        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            ProviderBadge(stream.providerName, providerIcon(stream), artwork, Modifier.size(35.dp))
-                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                if (stream.addonOrigin != null) {
-                                                    LinkCardDetails(stream, ready?.item ?: request.item, ready?.initialEpisode, artwork)
-                                                } else {
-                                                    Text(label.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                                        style = MaterialTheme.typography.titleSmall)
-                                                    StreamFormatBadges(stream, artwork, size = label.size)
+                            items(sources, key = { "${it.addonOrigin ?: it.providerName}\u0000${it.url}\u0000${it.headers.toSortedMap()}" }) { stream ->
+                                val label = playerSourceLabel(stream)
+                                Surface(
+                                    onClick = {
+                                        if (ready == null || closing || handingOff) return@Surface
+                                        request.openedPlayer = true
+                                        play(ready.copy(stream = stream, candidates = candidates,
+                                            skipFindingScreen = true, selectedSourceOnly = true, refreshSources = null,
+                                            additionalSources = null,
+                                            streamAdditionalSources = if (request.scanning) ({ emit ->
+                                                snapshotFlow { request.candidates to request.scanning }.first { (links, running) ->
+                                                    emit(links)
+                                                    !running
                                                 }
+                                            }) else null,
+                                            autoLoadAdditionalSources = request.scanning))
+                                    },
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 58.dp).tvFocusHighlight(),
+                                    shape = MaterialTheme.shapes.medium,
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .65f)),
+                                ) {
+                                    Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        ProviderBadge(stream.providerName, providerIcon(stream), artwork, Modifier.size(35.dp))
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            if (stream.addonOrigin != null) {
+                                                LinkCardDetails(stream, ready?.item ?: request.item, ready?.initialEpisode, artwork)
+                                            } else {
+                                                Text(label.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                                    style = MaterialTheme.typography.titleSmall)
+                                                StreamFormatBadges(stream, artwork, size = label.size)
                                             }
                                         }
                                     }
