@@ -244,6 +244,7 @@ internal class ProviderCatalog(
             detailsCache.get(title.key)?.takeIf { it.modified == modified && elapsed < it.until }?.let { return@await it.value }
             val data = objectCall("load", title.provider.params().put("url", title.url)
                 .put("backgroundArtwork", backgroundArtwork))
+            val detailType = data.text("type") ?: data.text("contentType")
             val episodeItems = data.objects("episodes").map { episode ->
                 MediaEpisode.from(JSONObject(episode.toString())
                     .put("url", episode.text("data"))
@@ -253,6 +254,7 @@ internal class ProviderCatalog(
                     .put("dubStatus", episode.text("dub")))
             }
             val item = MediaItem.from(JSONObject(data.toString())
+                .put("type", detailType ?: title.contentType ?: title.kind.name)
                 .put("title", data.text("name") ?: title.name)
                 .put("posterUrl", providerImageAddress(data.text("posterUrl"), title.url) ?: title.poster)
                 .put("backgroundPosterUrl", providerImageAddress(data.text("backgroundPosterUrl") ?: data.text("bannerUrl"), title.url))
@@ -263,8 +265,9 @@ internal class ProviderCatalog(
                 .put("syncData", data.optJSONObject("syncIds"))
                 .put("headers", JSONObject(data.stringMap("posterHeaders").ifEmpty { title.posterHeaders }))
                 .put("episodes", JSONArray(numberProviderEpisodes(episodeItems).map(MediaEpisode::json))))
+            val typeMetadata = detailType?.let { mapOf("providerContentType" to it) } ?: title.contentTypeMetadata()
             ProviderTitleDetail(
-                title, item.copy(syncData = item.syncData + ("providerKey" to title.provider.key) + title.contentTypeMetadata()), data.text("dataUrl"),
+                title, item.copy(syncData = item.syncData + ("providerKey" to title.provider.key) + typeMetadata), data.text("dataUrl"),
             ).also {
                 if (!backgroundArtwork) {
                     detailsCache.put(title.key, DetailCacheEntry(android.os.SystemClock.elapsedRealtime() + 600_000L, modified, it))

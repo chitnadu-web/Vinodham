@@ -30,6 +30,7 @@ internal fun TmdbTitle.toMediaItem() = MediaItem(
     syncData = buildMap {
         if (anilist) put("anilist", id.toString())
         malId?.takeIf { it > 0 }?.let { put("mal", it.toString()) }
+        searchContentType?.let { put("providerContentType", it) }
     },
     source = if (anilist) "anilist" else "tmdb",
 )

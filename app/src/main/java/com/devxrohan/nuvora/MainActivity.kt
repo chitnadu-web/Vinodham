@@ -830,7 +830,8 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                         ?: registered.firstOrNull { it.name == item.provider }
                         ?: error("This provider is unavailable")
                     providerTitle = ProviderTitle(provider, item.title, item.url,
-                        item.posterUrl.takeIf(String::isNotBlank), item.kind, item.year)
+                        item.posterUrl.takeIf(String::isNotBlank), item.kind, item.year,
+                        contentType = item.syncData["providerContentType"], posterHeaders = item.headers)
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
@@ -1321,7 +1322,8 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
             },
             initialEpisodeToken = resumeEntry?.resumeEpisodeToken,
             preference = quality, filter = settings.qualityFilter, download = enqueue,
-            requestPlayback = ::quickPlay, requestResume = { resumeFromDetail(it) }, bookmarked = bookmarks.any { it.url == title.url }, bookmark = library::setBookmarked) { launch ->
+            requestPlayback = ::quickPlay, requestResume = { resumeFromDetail(it) }, bookmarked = bookmarks.any { it.url == title.url },
+            bookmark = library::setBookmarked, refreshBookmarkCategory = library::refreshBookmarkCategory) { launch ->
             resumeEntry = null
             launchPlayback(launch)
         }

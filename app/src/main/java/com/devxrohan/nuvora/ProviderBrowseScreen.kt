@@ -79,6 +79,7 @@ internal fun ProviderDetailDialog(
     download: (MediaItem, StreamResult) -> Unit,
     bookmarked: Boolean,
     bookmark: (MediaItem, Boolean) -> Unit,
+    refreshBookmarkCategory: (MediaItem) -> Unit,
     requestPlayback: (MediaItem, suspend () -> PlaybackLaunch?) -> Unit,
     requestResume: (HistoryItem) -> Unit,
     play: (PlaybackLaunch) -> Unit,
@@ -145,6 +146,11 @@ internal fun ProviderDetailDialog(
 
     val loaded = detail
     val current = loaded?.item
+    val bookmarkItem = current?.copy(url = title.url, provider = title.provider.name, source = "cloudstream",
+        syncData = current.syncData + ("providerKey" to title.provider.key))
+    LaunchedEffect(bookmarked, bookmarkItem) {
+        if (bookmarked && bookmarkItem != null) refreshBookmarkCategory(bookmarkItem)
+    }
     val recent by history.items.collectAsState()
     val resumePlayback = recent.resumeEntry(listOfNotNull(title.url, current?.parentPlaybackUrl))
     val episodes = remember(current?.episodes) { ProviderEpisodeCatalog(current?.episodes.orEmpty()) }
@@ -186,9 +192,7 @@ internal fun ProviderDetailDialog(
         val inset = if (wide) 32.dp else 16.dp
         Column(Modifier.fillMaxSize()) {
             DetailNavigationBar(if (television) close else ::back, bookmarked) {
-                val saved = current?.copy(url = title.url, provider = title.provider.name, source = "cloudstream",
-                    syncData = current.syncData + ("providerKey" to title.provider.key)) ?: title.watchlistItem()
-                bookmark(saved, !bookmarked)
+                bookmark(bookmarkItem ?: title.watchlistItem(), !bookmarked)
             }
             val episodic = current != null && current.kind != MediaKind.movie && current.kind != MediaKind.livestream &&
                 !title.contentType.equals("AnimeMovie", ignoreCase = true)

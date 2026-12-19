@@ -92,6 +92,23 @@ internal enum class CatalogSearchFilter(val label: String, private val labelReso
         if (provider.contentTypes.isNotEmpty()) {
             provider.contentTypes.any { accepts(MediaKind.from(it), it) }
         } else provider.kinds.any { accepts(it) }
+
+    companion object {
+        fun watchlistCategory(item: MediaItem): CatalogSearchFilter {
+            val raw = item.syncData["providerContentType"] ?: item.addonType
+            val type = raw?.lowercase()?.filter(Char::isLetterOrDigit)
+            val classified = type?.let { normalized -> entries.lastOrNull { normalized in it.types } }
+            val episodic = item.kind == MediaKind.series || item.episodes.isNotEmpty() || item.playbackEpisode != null
+            if (classified != null && !(classified == Movies && episodic)) return classified
+            if (item.source == "anilist" || item.kind == MediaKind.anime) return Anime
+            if (episodic) return Shows
+            return when (item.kind) {
+                MediaKind.movie -> Movies
+                MediaKind.livestream -> Live
+                else -> Other
+            }
+        }
+    }
 }
 
 internal sealed interface CatalogSearchSection {

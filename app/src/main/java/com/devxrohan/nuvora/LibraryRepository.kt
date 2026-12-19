@@ -21,6 +21,20 @@ internal class LibraryRepository(context: Context) {
         bookmarks.value = read()
     }
 
+    fun refreshBookmarkCategory(details: MediaItem) {
+        val saved = bookmarks.value.firstOrNull { it.url == details.url } ?: return
+        val category = CatalogSearchFilter.watchlistCategory(details)
+        if (CatalogSearchFilter.watchlistCategory(saved) == category) return
+        val entry = preferences.getString(details.url, null)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return
+        val kind = if (category == CatalogSearchFilter.Shows) MediaKind.series else details.kind
+        val rawType = details.syncData["providerContentType"]
+            ?.takeUnless { category == CatalogSearchFilter.Shows && CatalogSearchFilter.Movies.accepts(MediaKind.movie, it) }
+        val metadata = saved.syncData - "providerContentType"
+        val updated = saved.copy(kind = kind, syncData = if (rawType == null) metadata else metadata + ("providerContentType" to rawType))
+        preferences.edit().putString(details.url, entry.put("item", updated.json()).toString()).apply()
+        bookmarks.value = read()
+    }
+
     private fun read(): List<MediaItem> = preferences.all.values.mapNotNull { raw ->
         if (raw !is String) return@mapNotNull null
         runCatching {

@@ -37,7 +37,8 @@ internal fun WatchlistScreen(
     var filter by rememberSaveable { mutableStateOf(CatalogSearchFilter.All) }
     var pickFilter by rememberSaveable { mutableStateOf(false) }
     val visible = remember(items, filter) {
-        items.filter { filter.accepts(it.kind, it.syncData["providerContentType"]) }
+        if (filter == CatalogSearchFilter.All) items
+        else items.filter { CatalogSearchFilter.watchlistCategory(it) == filter }
     }
     Column(Modifier.fillMaxSize()) {
         if (remote) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
