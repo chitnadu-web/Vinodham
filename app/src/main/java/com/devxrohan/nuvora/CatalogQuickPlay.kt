@@ -21,10 +21,11 @@ internal suspend fun resolveDirectPlayback(
     downloadOnly: Boolean = false,
     chooseSource: Boolean = false,
     refreshSources: (suspend (String, MediaEpisode?, StreamResult) -> List<StreamResult>)? = null,
+    allowOffline: Boolean = true,
     getSources: suspend (String, MediaEpisode?) -> List<StreamResult>,
 ): PlaybackLaunch? {
     val target = episode?.let { episodeMediaItem(item, it) } ?: item
-    val saved = if (downloadOnly) null else downloads.entries().findForItem(target.url)?.offlineStream()
+    val saved = if (downloadOnly || !allowOffline) null else downloads.entries().findForItem(target.url)?.offlineStream()
     val candidates = if (saved != null) listOf(saved) else {
         val playbackToken = episode?.url ?: token ?: return null
         val available = getSources(playbackToken, episode)
@@ -124,6 +125,7 @@ internal suspend fun resolveNuvioQuickPlay(
     settings: SettingsState, downloads: DownloadRepository, preference: QualityPreference,
     selectedEpisode: TmdbEpisodeSelection? = null,
     downloadOnly: Boolean = false,
+    allowOffline: Boolean = true,
 ): PlaybackLaunch? {
     val apiKey = settings.nuvioTmdbKey
     val plugins = store.repositories.value.sourceScrapers(title.kind).sortedByDescending { store.sourceUsage(it.second.id) }
@@ -164,7 +166,7 @@ internal suspend fun resolveNuvioQuickPlay(
     val finished = mutableSetOf<Pair<NuvioManifest, NuvioScraper>>()
     var continuous: ContinuousProviderScan? = null
     val playback = resolveDirectPlayback(item, item.url, episode, downloads, preference, settings.qualityFilter, downloadOnly,
-        chooseSource = !downloadOnly, refreshSources = refresh@{ _, selected, expired ->
+        chooseSource = !downloadOnly, allowOffline = allowOffline, refreshSources = refresh@{ _, selected, expired ->
             val (repo, scraper) = plugins.singleOrNull { (_, entry) -> entry.name == expired.providerName }
                 ?: return@refresh emptyList()
             runtime.sources(store.code(repo, scraper), scraper, mapped, selected?.season, selected?.episode,

@@ -56,6 +56,7 @@ internal fun AnimeExploreScreen(
         supportedTypes = setOf(CatalogSearchFilter.Anime, CatalogSearchFilter.AnimeMovies, CatalogSearchFilter.Ova), itemKey = TmdbTitle::key, titleOf = { it },
         search = { term, page -> catalog.search(term, page, language) }, open = open) { _, openSearch ->
         val state = rememberLazyListState()
+        val continueWatching = LocalCatalogContinueWatching.current
         CatalogBrowseFrame(state, heroAtTop = true, actions = {
             ExploreCatalogSelector(ExploreMode.anime, pickMode) {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -101,6 +102,7 @@ internal fun AnimeExploreScreen(
                         }
                     }
                 }
+                if (continueWatching != null) item(key = "continue-watching") { continueWatching() }
                 items(AnimeShelf.entries.filter { it != AnimeShelf.Trending }, key = AnimeShelf::name) { shelf ->
                     key(language, genre, year, rating) {
                     AnimeShelfRow(shelf, catalog, artwork, loadShelf, open, heroActions) { expanded = shelf.name }

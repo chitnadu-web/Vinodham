@@ -14,10 +14,13 @@ import androidx.compose.ui.unit.dp
 internal val LocalPreviewCatalogPicker = compositionLocalOf<((ExploreMode) -> Unit)?> { null }
 internal val LocalPreviewProviderHome = compositionLocalOf<(() -> Unit)?> { null }
 internal val LocalHomeSourcePicker = compositionLocalOf<HomeSourcePicker?> { null }
+internal val LocalCatalogContinueWatching = compositionLocalOf<(@Composable () -> Unit)?> { null }
 
+@OptIn(ExperimentalMaterial3Api::class)
 internal class HomeSourcePicker(
     val open: Boolean,
     val setOpen: (Boolean) -> Unit,
+    val sheetState: SheetState,
     val select: (ExploreMode?) -> Unit,
 )
 

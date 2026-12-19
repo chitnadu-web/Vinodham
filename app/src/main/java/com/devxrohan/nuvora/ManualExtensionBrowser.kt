@@ -91,19 +91,23 @@ internal fun ManualExtensionBrowser(
             },
             onDismissRequest = close,
             confirmButton = {
-                FlowRow(
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    closeAll?.let {
-                        DialogActionButton(onClick = it) { Text(appStringResource(R.string.app_text_close_all_verifications)) }
+                    val padding = PaddingValues(horizontal = 6.dp)
+                    closeAll?.let { dismissAll ->
+                        DialogActionButton(onClick = dismissAll, modifier = Modifier.weight(1f), contentPadding = padding) {
+                            VerificationActionLabel(R.string.app_text_close_all_verifications)
+                        }
                     }
-                    DialogActionButton(onClick = close) {
-                        Text(appStringResource(if (closeAll == null) R.string.nuvora_cancel else R.string.nuvora_close))
+                    DialogActionButton(onClick = close, modifier = Modifier.weight(1f), contentPadding = padding) {
+                        VerificationActionLabel(if (closeAll == null) R.string.nuvora_cancel else R.string.nuvora_close)
                     }
-                    DialogActionButton(onClick = { onOpen?.invoke(); open = true }) {
-                        Text(appStringResource(R.string.app_text_open_browser))
+                    DialogActionButton(onClick = { onOpen?.invoke(); open = true }, modifier = Modifier.weight(1.3f),
+                        contentPadding = padding) {
+                        VerificationActionLabel(R.string.app_text_open_browser)
                     }
                 }
             },
@@ -202,4 +206,10 @@ internal fun ManualExtensionBrowser(
             }
         }
     }
+}
+
+@Composable
+private fun VerificationActionLabel(label: Int) {
+    Text(appStringResource(label), style = MaterialTheme.typography.labelMedium,
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center)
 }

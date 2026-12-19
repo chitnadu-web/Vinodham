@@ -572,7 +572,7 @@ private fun ProviderPicker(
     ) else if (remote) {
         content()
     } else ModalBottomSheet(onDismissRequest = close,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        sheetState = sourcePicker?.sheetState ?: rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         if (editing == null) {
             Text(appStringResource(R.string.app_text_select_provider), Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.titleLarge)
         }

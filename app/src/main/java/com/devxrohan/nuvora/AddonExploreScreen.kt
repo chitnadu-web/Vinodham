@@ -40,6 +40,7 @@ internal fun AddonExploreScreen(
     heroActions: HeroActions<AddonMedia>,
     open: (AddonMedia) -> Unit,
 ) {
+    val continueWatching = LocalCatalogContinueWatching.current
     val installed by store.installed.collectAsState()
     val catalogAddons by produceState(installed.filter(InstalledAddon::enabled), installed) {
         value = installed.filter(InstalledAddon::enabled)
@@ -176,6 +177,7 @@ internal fun AddonExploreScreen(
                 if (rows.isEmpty()) item {
                     Text(appStringResource(R.string.app_text_no_titles_in_these_catalogs), Modifier.padding(horizontal = 16.dp))
                 }
+                if (continueWatching != null) item(key = "continue-watching") { continueWatching() }
                 items(rows, key = CatalogRow::key) { row ->
                     AddonCatalogShelf(store, artwork, row, genre, year, open) { expanded = row.key }
                 }

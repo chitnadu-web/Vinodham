@@ -166,16 +166,26 @@ internal fun ResolvingPlayback(request: PendingPlayback, artwork: TmdbService, s
                 (view.parent as? DialogWindowProvider)?.window?.let { window ->
                     window.setWindowAnimations(0)
                     window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                    window.setBackgroundDrawableResource(android.R.color.black)
+                    window.setBackgroundDrawableResource(android.R.color.transparent)
+                    val jumpCut = android.view.WindowManager.LayoutParams.ROTATION_ANIMATION_JUMPCUT
+                    if (window.attributes.rotationAnimation != jumpCut) {
+                        window.attributes = window.attributes.apply { rotationAnimation = jumpCut }
+                    }
                 }
             }
-            LaunchedEffect(remote) {
-                if (remote) {
+            LaunchedEffect(remote, handingOff) {
+                if (remote && !handingOff) {
                     withFrameNanos { }
                     runCatching { backFocus.requestFocus() }
                 }
             }
             BackHandler { if (!handingOff) closing = true }
+            if (handingOff) {
+                Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(36.dp))
+                }
+                return@Dialog
+            }
             Box(Modifier.fillMaxSize()
                 .focusGroup()
                 .graphicsLayer {

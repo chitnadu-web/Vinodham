@@ -166,7 +166,7 @@ internal fun ExploreCatalogSelector(mode: ExploreMode, pick: (ExploreMode) -> Un
     if (usesTelevisionLayout()) AlertDialog(onDismissRequest = { setChoosing(false) }, title = { Text(title) },
         text = content, confirmButton = { DialogActionButton(onClick = { setChoosing(false) }) { Text(appStringResource(R.string.ui_setup_done)) } })
     else ModalBottomSheet(onDismissRequest = { setChoosing(false) },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        sheetState = sourcePicker?.sheetState ?: rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Text(title, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleLarge)
         content()
     }

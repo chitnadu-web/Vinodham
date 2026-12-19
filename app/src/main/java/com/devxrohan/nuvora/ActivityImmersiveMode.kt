@@ -2,6 +2,7 @@ package com.devxrohan.nuvora
 
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.view.WindowManager
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.DisposableEffect
@@ -38,14 +39,22 @@ internal fun ActivityImmersiveMode(enabled: Boolean) {
 
 /** Keep the orientation request across the resolver-to-player handoff. */
 @Composable
-internal fun PlaybackLandscapeReady(active: Boolean, television: Boolean): Boolean {
+internal fun PlaybackLandscapeReady(active: Boolean, television: Boolean, sourceHandoff: Boolean = false): Boolean {
     if (!active || television) return true
     val activity = LocalView.current.context.findActivity() ?: return true
     val orientation = LocalConfiguration.current.orientation
     DisposableEffect(activity) {
         val previous = activity.requestedOrientation
+        val window = activity.window
+        val rotation = window.attributes.rotationAnimation
+        if (sourceHandoff) window.attributes = window.attributes.apply {
+            rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_JUMPCUT
+        }
         activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        onDispose { activity.requestedOrientation = previous }
+        onDispose {
+            activity.requestedOrientation = previous
+            if (sourceHandoff) window.attributes = window.attributes.apply { rotationAnimation = rotation }
+        }
     }
     return orientation == Configuration.ORIENTATION_LANDSCAPE
 }

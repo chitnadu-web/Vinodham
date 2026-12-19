@@ -1,5 +1,7 @@
 package com.devxrohan.nuvora
 
+import androidx.activity.compose.BackHandler
+
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -296,6 +298,26 @@ internal fun ProviderPoster(
                 catch (_: org.json.JSONException) { null }
             }, open = open)
     }
+}
+
+@Composable
+internal fun CatalogContinueWatchingShelf(
+    history: List<HistoryItem>,
+    artwork: TmdbService,
+    resume: (HistoryItem) -> Unit,
+    remove: (HistoryItem) -> Unit,
+    info: (HistoryItem) -> Unit,
+    clear: () -> Unit,
+) {
+    var actionsFor by remember { mutableStateOf<String?>(null) }
+    BackHandler(actionsFor != null) { actionsFor = null }
+    ContinueWatchingShelf(history, artwork,
+        resume = { actionsFor = null; resume(it) },
+        remove = { actionsFor = null; remove(it) },
+        info = { actionsFor = null; info(it) },
+        clear = { actionsFor = null; clear() },
+        actionsFor = actionsFor, showActions = { actionsFor = it },
+        onActionCardBounds = {}, refreshArtwork = { emptyList() })
 }
 
 @Composable

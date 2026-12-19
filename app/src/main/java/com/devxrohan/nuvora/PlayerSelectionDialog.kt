@@ -86,7 +86,7 @@ internal fun PlayerSelectionDialog(
                 Row(Modifier.fillMaxWidth().heightIn(min = 104.dp, max = if (remote) 290.dp else 210.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Column(Modifier.weight(1f)) {
-                        Text(appStringResource(if (sourcesMode) R.string.app_text_sources else R.string.ui_player_video_title), style = MaterialTheme.typography.titleMedium)
+                        if (!sourcesMode) Text(appStringResource(R.string.ui_player_video_title), style = MaterialTheme.typography.titleMedium)
                         if (sourcesMode && sourceGroups.size > 1) {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 item {
@@ -173,8 +173,10 @@ internal fun PlayerSelectionDialog(
                                     }
                                 }
                                 item {
-                                    TextButton(onClick = onSearchSubtitles, modifier = Modifier.tvFocusHighlight()) {
-                                        Text(appStringResource(R.string.app_text_search_subtitles_online))
+                                    DialogActionButton(onClick = onSearchSubtitles, modifier = Modifier.fillMaxWidth(),
+                                        contentPadding = PaddingValues(horizontal = 7.dp, vertical = 4.dp)) {
+                                        Text(appStringResource(R.string.app_text_search_subtitles_online),
+                                            style = MaterialTheme.typography.labelMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                                     }
                                 }
                             } else {

@@ -105,6 +105,21 @@ internal class TmdbService(
             }
     }
     private val catalogRequests = RequestCoalescer<String, String>()
+    private data class HomePageKey(val shelf: ExploreShelf, val apiKey: String, val language: String, val filters: ExploreFilters)
+    private data class HomePage(val page: ExplorePage<TmdbTitle>, val loadedAt: Long)
+    private val homePages = LruCache<HomePageKey, HomePage>(24)
+
+    fun cachedHomePage(shelf: ExploreShelf, apiKey: String, language: String, filters: ExploreFilters): ExplorePage<TmdbTitle>? =
+        homePages.get(HomePageKey(shelf, apiKey, language, filters))
+            ?.takeIf { android.os.SystemClock.elapsedRealtime() - it.loadedAt < 120_000L }?.page
+
+    suspend fun homePage(shelf: ExploreShelf, apiKey: String, language: String, filters: ExploreFilters): ExplorePage<TmdbTitle> {
+        if (BuildConfig.CATALOG_PREVIEW != "picker") return shelf.load(this, apiKey, language, filters, 1)
+        return cachedHomePage(shelf, apiKey, language, filters)
+            ?: shelf.load(this, apiKey, language, filters, 1).also {
+                homePages.put(HomePageKey(shelf, apiKey, language, filters), HomePage(it, android.os.SystemClock.elapsedRealtime()))
+            }
+    }
     private val client = AppNetwork.builder().callTimeout(15, TimeUnit.SECONDS).build()
     private val diskArtwork = artworkCache(context)
     private val artworkClient = client.newBuilder().cache(diskArtwork).addNetworkInterceptor { chain ->

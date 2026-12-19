@@ -48,6 +48,7 @@ internal fun ExploreScreen(
     mode: ExploreMode = ExploreMode.movies,
     openTitle: (TmdbTitle) -> Unit,
 ) {
+    val continueWatching = LocalCatalogContinueWatching.current
     if (!hasTmdbCatalog(settings.tmdbKey)) {
         Column(Modifier.fillMaxSize()) {
             CatalogToolbar(solid = true, title = when (BuildConfig.CATALOG_PREVIEW) {
@@ -55,6 +56,7 @@ internal fun ExploreScreen(
                 "picker" -> null
                 else -> "Home"
             }, actions = { ExploreCatalogSelector(mode, pickMode) })
+            continueWatching?.invoke()
             Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                 Column(
                     Modifier.widthIn(max = 360.dp),
@@ -82,7 +84,15 @@ internal fun ExploreScreen(
     val categories = ExploreShelf.entries.filter { it != ExploreShelf.Hero }
     val apiKey = settings.tmdbKey
     var retry by remember { mutableIntStateOf(0) }
-    val rows = remember(apiKey, language, kind, filters, retry) { mutableStateMapOf<ExploreShelf, Result<ExplorePage<TmdbTitle>>>() }
+    val rows = remember(apiKey, language, filters, retry) {
+        mutableStateMapOf<ExploreShelf, Result<ExplorePage<TmdbTitle>>>().apply {
+            if (BuildConfig.CATALOG_PREVIEW == "picker" && retry == 0) {
+                categories.forEach { shelf ->
+                    catalog.cachedHomePage(shelf, apiKey, language, filters)?.let { put(shelf, Result.success(it)) }
+                }
+            }
+        }
+    }
 
     val currentShelf = expanded?.let { ExploreShelf.valueOf(it) }
     if (currentShelf != null) {
@@ -108,7 +118,7 @@ internal fun ExploreScreen(
             coroutineScope {
                 categories.filter { it !in rows }.forEach { shelf ->
                     launch {
-                        rows[shelf] = fetchExplorePage { shelf.load(catalog, apiKey, language, filters, 1) }
+                        rows[shelf] = fetchExplorePage { catalog.homePage(shelf, apiKey, language, filters) }
                     }
                 }
             }
@@ -127,6 +137,7 @@ internal fun ExploreScreen(
                 item(key = "explore-hero") {
                     TmdbExploreHero(catalog, apiKey, language, filters, heroActions)
                 }
+                if (continueWatching != null) item(key = "continue-watching") { continueWatching() }
                 items(categories, key = ExploreShelf::name) { shelf ->
                     val result = rows[shelf]
                     val titles = result?.getOrNull()?.titles.orEmpty()
@@ -162,12 +173,18 @@ private fun TmdbExploreHero(
     filters: ExploreFilters,
     actions: HeroActions<TmdbTitle>,
 ) {
-    val state by produceState<List<Pair<TmdbTitle, CatalogHeroSlide>>?>(null, apiKey, language, filters) {
-        value = null
+    val initialSlides = remember(apiKey, language, filters) {
+        catalog.cachedHomePage(ExploreShelf.Hero, apiKey, language, filters)?.titles?.takeIf {
+            it.size >= 3 || language == "en-US"
+        }?.take(5)?.map { it to it.heroSlide() }
+    }
+    val state by produceState<List<Pair<TmdbTitle, CatalogHeroSlide>>?>(initialSlides, apiKey, language, filters) {
+        value = initialSlides
+        if (initialSlides != null) return@produceState
         try {
-            val loaded = ExploreShelf.Hero.load(catalog, apiKey, language, filters, 1).titles
+            val loaded = catalog.homePage(ExploreShelf.Hero, apiKey, language, filters).titles
             val featured = if (loaded.size < 3 && language != "en-US")
-                ExploreShelf.Hero.load(catalog, apiKey, "en-US", ExploreFilters(), 1).titles else loaded
+                catalog.homePage(ExploreShelf.Hero, apiKey, "en-US", ExploreFilters()).titles else loaded
             val titles = featured.take(5)
             value = titles.map { it to it.heroSlide() }
         } catch (cancelled: CancellationException) {
