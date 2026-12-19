@@ -50,7 +50,7 @@ internal fun ExploreScreen(
 ) {
     if (!hasTmdbCatalog(settings.tmdbKey)) {
         Column(Modifier.fillMaxSize()) {
-            CatalogToolbar(solid = true, title = appStringResource(R.string.nuvora_explore), actions = { ExploreCatalogSelector(mode, pickMode) })
+            CatalogToolbar(solid = true, title = if (BuildConfig.CATALOG_PREVIEW.isEmpty()) appStringResource(R.string.nuvora_explore) else "Home", actions = { ExploreCatalogSelector(mode, pickMode) })
             Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                 Column(
                     Modifier.widthIn(max = 360.dp),

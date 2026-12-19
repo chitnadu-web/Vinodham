@@ -77,6 +77,7 @@ internal fun ProviderBrowseScreen(
     openNuvio: (TmdbTitle) -> Unit,
     openTitle: (ProviderTitle) -> Unit,
 ) {
+    val previewPicker = LocalPreviewCatalogPicker.current
     val installed by store.installed.collectAsState()
     val repositories by store.repositories.collectAsState()
     val pins by store.homePins.collectAsState()
@@ -336,6 +337,9 @@ internal fun ProviderBrowseScreen(
                 OutlinedButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = openProviders) {
                     Text(appStringResource(R.string.app_text_manage_extensions))
                 }
+                if (!search && BuildConfig.CATALOG_PREVIEW == "shelf" && previewPicker != null) {
+                    PreviewCatalogChips(pick = previewPicker)
+                }
                 if (!search && !remote) OutlinedButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = openDownloads) {
                     Text(appStringResource(R.string.ui_go_to_downloads))
                 }
@@ -356,6 +360,14 @@ internal fun ProviderBrowseScreen(
             } else LazyColumn(Modifier.fillMaxSize(), state = listState,
                 contentPadding = PaddingValues(top = topPadding, bottom = 22.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (!search && BuildConfig.CATALOG_PREVIEW == "shelf" && previewPicker != null) {
+                    item(key = "catalog-shortcuts") {
+                        Column {
+                            Text("Browse catalogs", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleMedium)
+                            PreviewCatalogChips(pick = previewPicker)
+                        }
+                    }
+                }
                 if (search && (loading || !ready)) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) }
                     if (hero.isNotEmpty()) item(key = "home-hero") { ProviderHero(hero, artwork, catalog, remote, heroActions) }
                     else if (initialLoading) item(key = "home-hero") { HomeHeroPlaceholder(remote) }
@@ -471,8 +483,9 @@ internal fun ProviderBrowseScreen(
         } else CatalogBrowseFrame(listState, hero.isNotEmpty() || initialLoading, title = null,
             actions = {
                 CatalogSelector(active?.name ?: "Provider") {
-                    if (providers.isEmpty()) openProviders() else choosing = true
+                    if (providers.isEmpty() && BuildConfig.CATALOG_PREVIEW != "picker") openProviders() else choosing = true
                 }
+                if (BuildConfig.CATALOG_PREVIEW == "header" && previewPicker != null) PreviewCatalogButton(previewPicker)
                 homeSearchAction()
             }, content = content)
     }
@@ -513,6 +526,7 @@ private fun ProviderPicker(
     close: () -> Unit,
     choose: (ProviderRef?) -> Unit,
 ) {
+    val catalogPicker = LocalPreviewCatalogPicker.current
     val owners = remember(installed) {
         installed.filter { it.hasSettings && it.error == null }.associateBy(InstalledPlugin::file)
     }
@@ -533,6 +547,10 @@ private fun ProviderPicker(
                     error?.let {
                         Text(it, Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                             color = MaterialTheme.colorScheme.error)
+                    }
+                    if (BuildConfig.CATALOG_PREVIEW == "picker" && catalogPicker != null) {
+                        Text("Catalogs", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.titleMedium)
+                        PreviewCatalogChips { mode -> close(); catalogPicker(mode) }
                     }
                     ProviderPickerContent(providers, active, artwork, remote, pins, togglePin, owners,
                         openSettings = { plugin ->

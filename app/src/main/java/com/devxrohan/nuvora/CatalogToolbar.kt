@@ -136,12 +136,15 @@ internal fun CatalogSelector(label: String, open: () -> Unit) {
 @Composable
 internal fun ExploreCatalogSelector(mode: ExploreMode, pick: (ExploreMode) -> Unit, filters: (@Composable () -> Unit)? = null) {
     var choosing by remember { mutableStateOf(false) }
-    val choices = listOf(ExploreMode.movies to "TMDB", ExploreMode.anime to "Anime", ExploreMode.stremio to "Stremio", ExploreMode.nuvio to "Nuvio")
+    val choices = previewCatalogs
+    val providers = LocalPreviewProviderHome.current
     CatalogSelector(choices.first { it.first == mode }.second) { choosing = true }
     if (!choosing) return
     val content: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (providers != null) CatalogChoiceChip(false, { choosing = false; providers() },
+                    label = { Text("Providers") })
                 choices.forEach { (option, name) ->
                     CatalogChoiceChip(option == mode, onClick = {
                         if (option != mode) { choosing = false; pick(option) }

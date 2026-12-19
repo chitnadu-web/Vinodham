@@ -937,7 +937,12 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
     val subpages = setOf(Destination.CloudStream, Destination.Stremio, Destination.Nuvio, Destination.Accounts, Destination.Player)
     val subpage = page in subpages
     val inLibrary = page == Destination.Downloads && libraryPushed
-    val primary = Destination.entries.filterNot { it in subpages || television && it == Destination.Downloads }
+    val catalogPreview = BuildConfig.CATALOG_PREVIEW
+    val previewEnabled = catalogPreview.isNotEmpty()
+    val navigationPage = if (previewEnabled && page == Destination.Explore) Destination.Home else page
+    val primary = Destination.entries.filterNot {
+        it in subpages || television && it == Destination.Downloads || previewEnabled && it == Destination.Explore
+    }
     fun backFromChild() {
         page = if (inLibrary) Destination.valueOf(libraryReturn) else Destination.Settings
         libraryPushed = false
@@ -969,6 +974,11 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
             focusHomeSearchButton = false
             page = it
         }
+        val openPreviewCatalog: (ExploreMode) -> Unit = { mode ->
+            repository.setExploreMode(mode)
+            pick(Destination.Explore)
+        }
+        val returnToProviders: () -> Unit = { pick(Destination.Home) }
         val contentFocus = remember { FocusRequester() }
         val railFocus = remember { FocusRequester() }
         val bannerFocus = remember { FocusRequester() }
@@ -977,12 +987,12 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
             contentWindowInsets = ScaffoldDefaults.contentWindowInsets.exclude(WindowInsets.statusBars),
             snackbarHost = { AppNoticeOverlay(notices, wide) },
             bottomBar = {
-                if (!wide && !inLibrary) CompactNavigation(primary, page, pick)
+                if (!wide && !inLibrary) CompactNavigation(primary, navigationPage, pick)
             },
         ) { insets ->
             Row(Modifier.fillMaxSize().padding(insets)) {
                 if (wide && !inLibrary) {
-                    val railSelection = if (subpage) Destination.Settings else page
+                    val railSelection = if (subpage) Destination.Settings else navigationPage
                     if (television) {
                         AppSidebar(primary, railSelection, railFocus, enterContent = {
                             val bannerPage = page == Destination.Home || page == Destination.Explore
@@ -1022,6 +1032,8 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                     CompositionLocalProvider(
                         LocalTelevisionBannerFocus provides bannerFocus.takeIf { television && ownHeader },
                         LocalTelevisionRailFocus provides railFocus.takeIf { television },
+                        LocalPreviewCatalogPicker provides openPreviewCatalog.takeIf { previewEnabled },
+                        LocalPreviewProviderHome provides returnToProviders.takeIf { previewEnabled },
                     ) {
                         Column(Modifier.weight(1f).fillMaxWidth().pageEntrance(route).then(inset)) {
                             if (showTitle) TopAppBar(
@@ -1031,6 +1043,13 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                                 },
                                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                             )
+                            if (catalogPreview == "tabs" && page in setOf(Destination.Home, Destination.Explore)) {
+                                PreviewCatalogChips(settings.exploreMode.takeIf { page == Destination.Explore },
+                                    returnToProviders, openPreviewCatalog)
+                            }
+                            if (catalogPreview == "search" && page == Destination.Search && !searchFromHome) {
+                                PreviewCatalogChips(pick = openPreviewCatalog)
+                            }
                             when (page) {
                                 Destination.Home, Destination.Search -> routeState.SaveableStateProvider(route) {
                                     ProviderBrowseScreen(providers, providerCatalog, artwork = catalog, tmdbKey = settings.tmdbKey,

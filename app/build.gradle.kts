@@ -26,6 +26,8 @@ fun diagnosticFlag(name: String) = providers.gradleProperty(name)
     .map { it.trim().lowercase() in setOf("1", "true", "yes", "on") }
     .orElse(false)
 
+val catalogPreview = providers.gradleProperty("NUVORA_CATALOG_PREVIEW").orElse("")
+    .get().also { require(it in setOf("", "picker", "header", "shelf", "tabs", "search")) }
 val debugColors = diagnosticFlag("NUVORA_PLAYER_DEBUG_COLORS")
 val debugUpdateVersion = providers.gradleProperty("NUVORA_DEBUG_UPDATE_VERSION")
     .map { value -> value.trim().also { require(it.matches(Regex("[0-9]+\\.[0-9]+\\.[0-9]+"))) } }
@@ -85,6 +87,8 @@ android {
     }
     buildTypes {
         debug {
+            buildConfigField("String", "CATALOG_PREVIEW", "\"$catalogPreview\"")
+            if (catalogPreview.isNotEmpty()) versionNameSuffix = "-$catalogPreview"
             if (!signedUpdateTest) applicationIdSuffix = ".kotlin"
             buildConfigField("boolean", "UPDATE_PREVIEW", debugUpdateVersion.isPresent.toString())
             buildConfigField("boolean", "UPDATE_INSTALL_ENABLED", signedUpdateTest.toString())
@@ -94,6 +98,7 @@ android {
             if (!diagnosticFlag("NUVORA_OPTIMIZED_DEBUG").get()) proguardFiles("proguard-debug.pro")
         }
         release {
+            buildConfigField("String", "CATALOG_PREVIEW", "\"\"")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
