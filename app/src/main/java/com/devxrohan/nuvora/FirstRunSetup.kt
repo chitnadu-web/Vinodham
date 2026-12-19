@@ -7,6 +7,12 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
@@ -25,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 
@@ -48,8 +55,6 @@ internal fun FirstRunSetup(
     val remote = usesTelevisionLayout()
     val languageOptions = remember { appLanguageOptions().sortedBy { it.first != "en" } }
     val appLanguageChoices = listOf("" to appStringResource(R.string.setup_system_default)) + languageOptions
-    val scrollState = rememberScrollState()
-    LaunchedEffect(step) { scrollState.scrollTo(0) }
     LaunchedEffect(step, remote) {
         if (remote) {
             withFrameNanos { }
@@ -70,51 +75,60 @@ internal fun FirstRunSetup(
                     progress = { (index + 1f) / SetupStep.entries.size },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (step != SetupStep.Welcome) Text(appStringResource(step.heading), style = MaterialTheme.typography.headlineMedium)
-                if (step.description != 0) {
-                    Text(appStringResource(step.description), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Column(
-                    Modifier.fillMaxWidth().weight(1f).verticalScroll(scrollState),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    when (step) {
-                        SetupStep.Welcome -> SetupWelcome(requestUpdatePermission)
-                        SetupStep.Language -> appLanguageChoices.chunked(if (remote) 2 else 1).forEach { row ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                row.forEach { (code, label) ->
-                                    Box(Modifier.weight(1f)) {
-                                        SetupChoice(label, code == settings.language.orEmpty()) {
-                                            repository.setLanguage(code.ifBlank { null })
+                AnimatedContent(step, modifier = Modifier.fillMaxWidth().weight(1f),
+                    transitionSpec = { fadeIn(tween(140, delayMillis = 40)) togetherWith fadeOut(tween(80)) },
+                    label = "Setup step") { shownStep ->
+                    val scrollState = rememberScrollState()
+                    BoxWithConstraints(Modifier.fillMaxSize()) {
+                        val height = maxHeight
+                        Column(
+                            Modifier.fillMaxWidth().verticalScroll(scrollState).heightIn(min = height),
+                            verticalArrangement = Arrangement.spacedBy(12.dp,
+                                if (shownStep == SetupStep.Welcome) Alignment.CenterVertically else Alignment.Top),
+                        ) {
+                            if (shownStep != SetupStep.Welcome) Text(appStringResource(shownStep.heading),
+                                style = MaterialTheme.typography.headlineMedium)
+                            if (shownStep.description != 0) Text(appStringResource(shownStep.description),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            when (shownStep) {
+                                SetupStep.Welcome -> SetupWelcome(requestUpdatePermission)
+                                SetupStep.Language -> appLanguageChoices.chunked(if (remote) 2 else 1).forEach { row ->
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        row.forEach { (code, label) ->
+                                            Box(Modifier.weight(1f)) {
+                                                SetupChoice(label, code == settings.language.orEmpty()) {
+                                                    repository.setLanguage(code.ifBlank { null })
+                                                }
+                                            }
+                                        }
+                                        if (remote && row.size == 1) Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                                SetupStep.ProviderLanguages -> {
+                                    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+                                    setupProviderLanguages.forEach { code ->
+                                        val label = java.util.Locale.forLanguageTag(code).getDisplayLanguage(locale)
+                                        val selected = code in settings.providerLanguages
+                                        SetupChoice(label, selected, multiple = true) {
+                                            repository.setProviderLanguages(if (selected) settings.providerLanguages - code else settings.providerLanguages + code)
                                         }
                                     }
                                 }
-                                if (remote && row.size == 1) Spacer(Modifier.weight(1f))
-                            }
-                        }
-                        SetupStep.ProviderLanguages -> {
-                            val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
-                            setupProviderLanguages.forEach { code ->
-                                val label = java.util.Locale.forLanguageTag(code).getDisplayLanguage(locale)
-                                val selected = code in settings.providerLanguages
-                                SetupChoice(label, selected, multiple = true) {
-                                    repository.setProviderLanguages(if (selected) settings.providerLanguages - code else settings.providerLanguages + code)
+                                SetupStep.Media -> {
+                                    val selected = settings.setupMediaFilters
+                                    SetupChoice(appStringResource(R.string.setup_all), selected.isEmpty(), multiple = true) {
+                                        repository.setSetupMediaFilters(emptySet())
+                                    }
+                                    CatalogSearchFilter.entries.filterNot { it == CatalogSearchFilter.All }.forEach { filter ->
+                                        SetupChoice(filter.displayLabel(), filter in selected, multiple = true) {
+                                            repository.setSetupMediaFilters(if (filter in selected) selected - filter else selected + filter)
+                                        }
+                                    }
+                                }
+                                SetupStep.Layout -> BrowseLayout.entries.forEach { layout ->
+                                    SetupChoice(appStringResource(layout.labelResource), settings.browseLayout == layout) { repository.setBrowseLayout(layout) }
                                 }
                             }
-                        }
-                        SetupStep.Media -> {
-                            val selected = settings.setupMediaFilters
-                            SetupChoice(appStringResource(R.string.setup_all), selected.isEmpty(), multiple = true) {
-                                repository.setSetupMediaFilters(emptySet())
-                            }
-                            CatalogSearchFilter.entries.filterNot { it == CatalogSearchFilter.All }.forEach { filter ->
-                                SetupChoice(filter.displayLabel(), filter in selected, multiple = true) {
-                                    repository.setSetupMediaFilters(if (filter in selected) selected - filter else selected + filter)
-                                }
-                            }
-                        }
-                        SetupStep.Layout -> BrowseLayout.entries.forEach { layout ->
-                            SetupChoice(appStringResource(layout.labelResource), settings.browseLayout == layout) { repository.setBrowseLayout(layout) }
                         }
                     }
                 }
@@ -156,21 +170,40 @@ private fun SetupWelcome(requestNotifications: () -> Unit) {
         Image(icon, contentDescription = null, modifier = Modifier.size(80.dp).clip(shape))
         Text(appStringResource(R.string.setup_welcome_to_nuvora), style = MaterialTheme.typography.headlineMedium,
             textAlign = TextAlign.Center)
-        FilledTonalButton(onClick = {
+        SetupWelcomeAction(R.string.setup_star_github, star = true) {
             open(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/devxrohan/Nuvora")))
-        }, shape = shape, modifier = Modifier.fillMaxWidth().tvFocusHighlight(shape, verticalInset = 4.dp)) {
-            Text(appStringResource(R.string.setup_star_github))
         }
         if (Build.VERSION.SDK_INT >= 33) {
-            OutlinedButton(onClick = requestNotifications, modifier = Modifier.fillMaxWidth().tvFocusHighlight()) {
-                Text(appStringResource(R.string.setup_allow_notifications))
-            }
+            SetupWelcomeAction(R.string.setup_allow_notifications, onClick = requestNotifications)
         }
         if (Build.VERSION.SDK_INT >= 26 && BuildConfig.UPDATE_INSTALL_ENABLED && AppUpdates.repository != null) {
             OutlinedButton(onClick = { open(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, packageUri)) },
                 modifier = Modifier.fillMaxWidth().tvFocusHighlight()) {
                 Text(appStringResource(R.string.setup_allow_app_updates))
             }
+        }
+    }
+}
+
+@Composable
+private fun SetupWelcomeAction(@StringRes label: Int, star: Boolean = false, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(18.dp)
+    val colors = MaterialTheme.colorScheme
+    Surface(onClick = onClick, shape = shape, color = colors.surfaceContainerHigh,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+        modifier = Modifier.widthIn(max = 320.dp).fillMaxWidth().heightIn(min = 52.dp).tvFocusHighlight(shape)) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center) {
+            if (star) {
+                Surface(shape = RoundedCornerShape(12.dp), color = colors.primaryContainer) {
+                    Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
+                        Icon(painterResource(R.drawable.ic_setup_star), contentDescription = null,
+                            modifier = Modifier.size(20.dp), tint = colors.onPrimaryContainer)
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+            }
+            Text(appStringResource(label), style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
         }
     }
 }
