@@ -61,8 +61,8 @@ android {
         applicationId = "com.devxrohan.nuvora"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.0.2"
+        versionCode = 4
+        versionName = "1.0.3"
         buildConfigField("boolean", "PLAYER_DEBUG_COLORS", debugColors.get().toString())
         buildConfigField("boolean", "UPDATE_PREVIEW", "false")
         buildConfigField("boolean", "UPDATE_INSTALL_ENABLED", "true")
@@ -98,7 +98,7 @@ android {
             if (!diagnosticFlag("NUVORA_OPTIMIZED_DEBUG").get()) proguardFiles("proguard-debug.pro")
         }
         release {
-            buildConfigField("String", "CATALOG_PREVIEW", "\"\"")
+            buildConfigField("String", "CATALOG_PREVIEW", "\"picker\"")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
