@@ -325,15 +325,6 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
     var sourcePickerSession by remember { mutableIntStateOf(0) }
     var page by rememberSaveable { mutableStateOf(if (catalogHome) homePage else if (settings.startScreen == StartScreen.Library) Destination.Watchlist
         else Destination.valueOf(settings.startScreen.name)) }
-    var libraryReturn by rememberSaveable { mutableStateOf(Destination.Home.name) }
-    var libraryPushed by rememberSaveable { mutableStateOf(false) }
-    fun openLibrary() {
-        if (page != Destination.Downloads) {
-            libraryReturn = page.name
-            libraryPushed = true
-        }
-        page = Destination.Downloads
-    }
     var selected by remember { mutableStateOf<TmdbTitle?>(null) }
     val trackerSessions by tracking.sessions.collectAsState()
     val traktRevision by tracking.traktSessionRevision.collectAsState()
@@ -809,7 +800,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
         pendingDownload = null
         downloadSourceRequest = null
         resumeEntry = null
-        openLibrary()
+        page = Destination.Downloads
     }
     LaunchedEffect(extensionUpdateRequest) {
         if (extensionUpdateRequest != 0L) page = Destination.Settings
@@ -1003,16 +994,11 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
     }
     val subpages = setOf(Destination.CloudStream, Destination.Stremio, Destination.Nuvio, Destination.Accounts, Destination.Player)
     val subpage = page in subpages
-    val inLibrary = page == Destination.Downloads && libraryPushed
     val catalogPreview = BuildConfig.CATALOG_PREVIEW
     val previewEnabled = catalogPreview.isNotEmpty()
     val navigationPage = if (previewEnabled && page == Destination.Explore) Destination.Home else page
     val primary = Destination.entries.filterNot {
         it in subpages || television && it == Destination.Downloads || previewEnabled && it == Destination.Explore
-    }
-    fun backFromChild() {
-        page = if (inLibrary) Destination.valueOf(libraryReturn) else Destination.Settings
-        libraryPushed = false
     }
     var searchFromHome by rememberSaveable { mutableStateOf(false) }
     var searchFocusRequest by remember { mutableIntStateOf(0) }
@@ -1023,9 +1009,9 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
         focusHomeSearchButton = true
         page = Destination.Home
     }
-    BackHandler(subpage || inLibrary, onBack = ::backFromChild)
+    BackHandler(subpage) { page = Destination.Settings }
     BackHandler(page == Destination.Search && searchFromHome, onBack = ::returnToHomeFromSearch)
-    BackHandler(page != homePage && !subpage && !inLibrary && !(page == Destination.Search && searchFromHome)) {
+    BackHandler(page != homePage && !subpage && !(page == Destination.Search && searchFromHome)) {
         page = homePage
     }
     val tvDetailsOpen = television &&
@@ -1036,7 +1022,6 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
         val wide = television || maxWidth >= tabletLayoutWidth
         val pick: (Destination) -> Unit = {
             if (television && it == Destination.Search) searchFocusRequest++
-            libraryPushed = false
             searchFromHome = false
             focusHomeSearchButton = false
             sourcePickerOpen = false
@@ -1069,11 +1054,11 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
             contentWindowInsets = ScaffoldDefaults.contentWindowInsets.exclude(WindowInsets.statusBars),
             snackbarHost = { AppNoticeOverlay(notices, wide) },
             bottomBar = {
-                if (!wide && !inLibrary) CompactNavigation(primary, navigationPage, pick)
+                if (!wide) CompactNavigation(primary, navigationPage, pick)
             },
         ) { insets ->
             Row(Modifier.fillMaxSize().padding(insets)) {
-                if (wide && !inLibrary) {
+                if (wide) {
                     val railSelection = if (subpage) Destination.Settings else navigationPage
                     if (television) {
                         AppSidebar(primary, railSelection, railFocus, enterContent = {
@@ -1095,7 +1080,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                     Modifier.focusRequester(contentFocus)
                         .focusProperties {
                             onExit = {
-                                if (!inLibrary && requestedFocusDirection == FocusDirection.Left && railFocus.requestFocus()) {
+                                if (requestedFocusDirection == FocusDirection.Left && railFocus.requestFocus()) {
                                     cancelFocusChange()
                                 }
                             }
@@ -1132,9 +1117,6 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                         Column(Modifier.weight(1f).fillMaxWidth().then(entrance).then(inset)) {
                             if (showTitle) TopAppBar(
                                 title = { Text(appStringResource(page.label)) },
-                                navigationIcon = {
-                                    if (inLibrary) TextButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = ::backFromChild) { Text(appStringResource(R.string.setup_previous)) }
-                                },
                                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                             )
                             if (catalogPreview == "tabs" && page in setOf(Destination.Home, Destination.Explore)) {
@@ -1172,7 +1154,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                                         preferredMediaFilters = settings.setupMediaFilters,
                                         onWatchInfo = { openSaved(it.parentItem()) },
                                         openProviders = { pick(Destination.CloudStream) },
-                                        openDownloads = ::openLibrary,
+                                        openDownloads = { pick(Destination.Downloads) },
                                         addons = addons.takeIf { installedAddons.any { it.enabled } },
                                         nuvioKey = settings.nuvioTmdbKey.takeIf { key ->
                                             hasTmdbCatalog(key) && nuvioRepos.any { repo -> repo.scrapers.any { it.android && it.enabled } }

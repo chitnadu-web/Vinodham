@@ -8,7 +8,7 @@ on:
         type: string
       universal:
         description: Also build a larger APK for every architecture
-        default: false
+        default: true
         type: boolean
 permissions:
   contents: read
