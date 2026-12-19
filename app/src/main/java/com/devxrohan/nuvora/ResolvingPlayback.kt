@@ -54,6 +54,8 @@ internal class PendingPlayback(
     var candidates by mutableStateOf(emptyList<StreamResult>())
     var scanning by mutableStateOf(false)
     var provider by mutableStateOf<String?>(null)
+    var resumeScan = false
+    var loadedAt = 0L
     private var scanRoot: Job? = null
 
     fun scanContext(scope: CoroutineScope, forceRefresh: Boolean = false): ProviderScanSession {
@@ -88,9 +90,38 @@ internal class PendingPlayback(
     }
 }
 
+internal data class LinkPageKey(val title: String, val season: Int?, val episode: Int?, val episodeId: String? = null) {
+    constructor(item: MediaItem) : this(item.parentPlaybackUrl, item.playbackSeason, item.playbackEpisode,
+        item.url.takeIf { item.source == "stremio" && it != item.parentPlaybackUrl })
+}
+
+internal class LinkPageSession {
+    private data class Page(val launch: PlaybackLaunch, val provider: String?, val loadedAt: Long, val partial: Boolean)
+    private val pages = android.util.LruCache<LinkPageKey, Page>(12)
+
+    fun restore(key: LinkPageKey, request: PendingPlayback, resumePosition: Long?) {
+        val page = pages.remove(key) ?: return
+        if (android.os.SystemClock.elapsedRealtime() - page.loadedAt >= 180_000L) return
+        request.prepared = page.launch.copy(startPositionMs = resumePosition, explicitResume = resumePosition != null)
+        request.candidates = page.launch.candidates
+        request.provider = page.provider
+        request.loadedAt = page.loadedAt
+        request.resumeScan = page.partial
+    }
+
+    fun save(key: LinkPageKey, request: PendingPlayback) {
+        val prepared = request.prepared ?: return
+        if (request.candidates.isEmpty()) return
+        val saved = prepared.copy(candidates = request.candidates, additionalSources = null,
+            streamAdditionalSources = null, autoLoadAdditionalSources = false)
+        pages.put(key, Page(saved, request.provider, request.loadedAt, request.scanning || request.resumeScan))
+    }
+}
+
 @Composable
 internal fun ResolvingPlayback(request: PendingPlayback, artwork: TmdbService, scanScope: CoroutineScope,
     providerIcon: (StreamResult) -> String?, close: () -> Unit, handingOff: Boolean = false,
+    landscapeReady: Boolean = true,
     play: (PlaybackLaunch) -> Unit) {
     var failure by remember(request) { mutableStateOf(false) }
     var attempt by remember(request) { mutableIntStateOf(0) }
@@ -120,7 +151,10 @@ internal fun ResolvingPlayback(request: PendingPlayback, artwork: TmdbService, s
                     play(found)
                 } else {
                     request.prepared = found
-                    request.candidates = found.candidates.ifEmpty { listOf(found.stream) }.distinctBy(StreamResult::sourceChoiceKey)
+                    request.candidates = (request.candidates + found.candidates.ifEmpty { listOf(found.stream) })
+                        .distinctBy(StreamResult::sourceChoiceKey)
+                    request.loadedAt = android.os.SystemClock.elapsedRealtime()
+                    request.resumeScan = false
                     request.collectMore(found, scanScope)
                 }
             } catch (cancelled: CancellationException) {
@@ -130,7 +164,7 @@ internal fun ResolvingPlayback(request: PendingPlayback, artwork: TmdbService, s
                 failure = true
             }
         }
-        if (request.prepared != null) return@LaunchedEffect
+        if (request.prepared != null && !request.resumeScan) return@LaunchedEffect
         if (request.chooseSource || owner == null) resolve()
         else owner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
             if (!failure && request.prepared == null) resolve()
@@ -152,6 +186,7 @@ internal fun ResolvingPlayback(request: PendingPlayback, artwork: TmdbService, s
             request.prepared = null
             request.candidates = emptyList()
             request.provider = null
+            request.resumeScan = false
             failure = false
             attempt++
         }
@@ -167,10 +202,6 @@ internal fun ResolvingPlayback(request: PendingPlayback, artwork: TmdbService, s
                     window.setWindowAnimations(0)
                     window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
                     window.setBackgroundDrawableResource(android.R.color.transparent)
-                    val jumpCut = android.view.WindowManager.LayoutParams.ROTATION_ANIMATION_JUMPCUT
-                    if (window.attributes.rotationAnimation != jumpCut) {
-                        window.attributes = window.attributes.apply { rotationAnimation = jumpCut }
-                    }
                 }
             }
             LaunchedEffect(remote, handingOff) {
@@ -180,7 +211,7 @@ internal fun ResolvingPlayback(request: PendingPlayback, artwork: TmdbService, s
                 }
             }
             BackHandler { if (!handingOff) closing = true }
-            if (handingOff) {
+            if (handingOff && landscapeReady) {
                 Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(Modifier.size(36.dp))
                 }

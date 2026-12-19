@@ -291,7 +291,7 @@ internal fun AddonExploreDetails(
         if (video != null) saveEpisodeScroll()
         val episode = video?.toMediaEpisode()
         if (episode != null) selectSeason(episode.season)
-        requestPlayback(item) {
+        requestPlayback(episode?.let { episodeMediaItem(item, it) } ?: item) {
             val firstToken = episode?.url ?: media.id
             val completed = mutableSetOf<String>()
             var continuous: ContinuousProviderScan? = null

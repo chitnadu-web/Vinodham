@@ -361,28 +361,29 @@ private fun rememberTmdbProviderMatches(
     var handled by remember(key) { mutableIntStateOf(0) }
     var searched by remember(key) { mutableStateOf(cached != null) }
     val matches = remember(key) { mutableStateMapOf<Int, List<ProviderTitle>>() }
-    LaunchedEffect(providerCatalog, key, request, foreground) {
-        if (!foreground || !enabled || request == handled) return@LaunchedEffect
+    LaunchedEffect(providerCatalog, key, request) {
+        if (!enabled || request == handled) return@LaunchedEffect
         handled = request
         loading = true
         matches.clear()
+        var failedProviders = 0
         try {
-            var failedProviders = 0
             providerCatalog.searchAll(providers, title.title, onFailure = { _, _, _ -> failedProviders++ }) { index, section ->
                 val found = section.titles.filter { matchingProviderTitle(title, it) }.take(2)
                 if (found.isNotEmpty()) matches[index] = found
             }
-            if (failedProviders < providers.size) {
+            if (failedProviders < providers.size && matches.isEmpty()) providerCatalog.storeMatches(key, emptyList())
+        } finally {
+            if (matches.isNotEmpty()) {
                 providerCatalog.storeMatches(key, matches.toSortedMap().values.flatten().distinctBy(ProviderTitle::key))
             }
-        } finally {
             searched = true
             loading = false
         }
     }
     val results = if (handled == 0) cached.orEmpty()
         else matches.toSortedMap().values.flatten().distinctBy(ProviderTitle::key)
-    return TmdbMatches(loading, results, searched) { request++ }
+    return TmdbMatches(loading, results, searched) { if (foreground) request++ }
 }
 
 @Composable

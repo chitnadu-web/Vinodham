@@ -488,11 +488,19 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
 
     val metered = context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered != false
     val preferredQuality = if (metered) settings.mobileQuality else settings.wifiQuality
+    val linkSessions = remember(installedAddons, nuvioRepos, settings.nuvioTmdbKey, preferredQuality, settings.qualityFilter) {
+        LinkPageSession()
+    }
+    var linkPageKey by remember { mutableStateOf<LinkPageKey?>(null) }
 
     fun quickPlayFrom(item: MediaItem, returnToDetail: ((PlaybackLaunch) -> Unit)?,
-        chooseSource: Boolean = false, resolve: suspend () -> PlaybackLaunch?) {
+        chooseSource: Boolean = false, linkKey: LinkPageKey = LinkPageKey(item), resumePosition: Long? = null,
+        resolve: suspend () -> PlaybackLaunch?) {
         if (pendingPlayback == null && playing == null) {
-            pendingPlayback = PendingPlayback(item, resolve, returnToDetail, chooseSource)
+            linkPageKey = linkKey.takeIf { chooseSource }
+            pendingPlayback = PendingPlayback(item, resolve, returnToDetail, chooseSource).also { request ->
+                if (chooseSource) linkSessions.restore(linkKey, request, resumePosition)
+            }
         }
     }
 
@@ -505,7 +513,11 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
         chooseSource: Boolean = false,
         findFresh: (suspend () -> PlaybackLaunch?)? = null,
     ) {
-        quickPlayFrom(entry.item, detailReturnAction(), chooseSource = chooseSource) {
+        val key = if (entry.item.source == "stremio") LinkPageKey(entry.item)
+        else LinkPageKey(detailParent ?: entry.parentItem().url,
+            entry.season ?: entry.item.playbackSeason, entry.episode ?: entry.item.playbackEpisode)
+        quickPlayFrom(entry.item, detailReturnAction(), chooseSource = chooseSource, linkKey = key,
+            resumePosition = entry.position) {
             val launch = if (chooseSource) findFresh?.invoke()?.takeUnless { it.stream.appLocalMedia }
             else resolveHistoryPlayback(entry, providers, providerCatalog, addons, downloads, preferredQuality, settings.qualityFilter)
                 ?: findFresh?.invoke()
@@ -856,8 +868,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
     val television = usesTelevisionLayout()
     ActivityImmersiveMode(wantsImmersiveMode(playerOpening, television, settings.televisionFullscreen))
     val handingOffSource = currentVideo != null
-    val landscapeReady = PlaybackLandscapeReady(playerOpening, isTelevision(context),
-        sourceHandoff = handingOffSource && pendingPlayback?.chooseSource == true)
+    val landscapeReady = PlaybackLandscapeReady(playerOpening, isTelevision(context))
     var playerLaidOut by remember(handingOffSource) { mutableStateOf(false) }
     var showSourceCover by remember(handingOffSource) { mutableStateOf(true) }
     LaunchedEffect(handingOffSource, playerLaidOut) {
@@ -873,9 +884,10 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                     .firstOrNull { "nuvio:${it.id}" == stream.addonOrigin }?.iconUrl
             } else installedAddons.firstOrNull { it.streamOrigin == stream.addonOrigin }?.manifest?.text("logo")
         }, close = {
+            if (request.chooseSource) linkPageKey?.let { linkSessions.save(it, request) }
             request.stopScan()
             pendingPlayback = null
-        }, handingOff = handingOffSource) { launch ->
+        }, handingOff = handingOffSource, landscapeReady = landscapeReady) { launch ->
             if (playing != null) return@ResolvingPlayback
             if (!request.chooseSource || request.prepared == null) pendingPlayback = null
             if (resumeEntry != null) {
@@ -892,7 +904,10 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
         movableContentOf<PendingPlayback> { request -> latestSourcePage(request) }
     }
     val links = pendingPlayback?.takeIf { it.chooseSource && showSourceCover && !inPip }
-    if (!landscapeReady && !inPip) {
+    val rotating = !landscapeReady && !inPip
+    val rotatingFromDetail = rotating && links == null &&
+        (selected != null || providerTitle != null || addonTitle != null || nuvioTitle != null)
+    if (rotating && !rotatingFromDetail) {
         Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black))
         BackHandler {
             if (pendingPlayback?.chooseSource != true) pendingPlayback = null
@@ -904,7 +919,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
         return
     }
     if (!started && !inPip && playerOpening) return
-    checkingResume?.let { entry ->
+    checkingResume?.takeUnless { rotating }?.let { entry ->
         BackHandler { checkingResume = null }
         Box(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
             CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp))
@@ -917,11 +932,11 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
         }
         return
     }
-    pendingPlayback?.takeUnless(PendingPlayback::chooseSource)?.takeIf { currentVideo == null }?.let {
+    pendingPlayback?.takeUnless(PendingPlayback::chooseSource)?.takeIf { currentVideo == null && !rotating }?.let {
         sourcePage(it)
         return
     }
-    if (currentVideo != null) {
+    if (currentVideo != null && !rotating) {
         key(playbackInstance) {
             Box(Modifier.fillMaxSize().background(Color.Black).onGloballyPositioned {
                 playerLaidOut = it.size.width > 0 && it.size.height > 0
@@ -1033,6 +1048,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                 if (open && !sourcePickerOpen) sourcePickerSession++
                 sourcePickerOpen = open
             }, sheetState) { mode ->
+                sourcePickerOpen = false
                 repository.setCatalogPreviewHome(mode)
                 catalogHome = mode != null
                 page = if (catalogHome) Destination.Explore else Destination.Home
@@ -1258,7 +1274,9 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                 }
             },
             requestPlayback = { display, episode, logo ->
-                quickPlayFrom(display.toMediaItem().copy(logoUrl = logo), detailReturnAction(), chooseSource = catalogNuvioOnly) {
+                val linkKey = LinkPageKey(display.key, episode?.season?.number, episode?.episode?.number)
+                quickPlayFrom(display.toMediaItem().copy(logoUrl = logo), detailReturnAction(),
+                    chooseSource = catalogNuvioOnly, linkKey = linkKey) {
                     playTmdbTitle(display, episode, nuvioOnly = catalogNuvioOnly)
                 }
             },

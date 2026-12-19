@@ -394,9 +394,9 @@ internal fun SettingsScreen(
             repository.setLanguage(it.ifEmpty { null })
         }
         "startScreen" -> {
-            val choices = StartScreen.entries.map { it.route to appStringResource(it.label) }
+            val choices = StartScreen.choices.map { it.route to appStringResource(it.label) }
             ChoiceDialog(appStringResource(R.string.nuvora_defaulthomescreen), choices, settings.startScreen.route, ::close) { route ->
-                StartScreen.entries.firstOrNull { it.route == route }?.let(repository::setStartScreen)
+                StartScreen.choices.firstOrNull { it.route == route }?.let(repository::setStartScreen)
             }
         }
         "wifiQuality", "mobileQuality" -> {

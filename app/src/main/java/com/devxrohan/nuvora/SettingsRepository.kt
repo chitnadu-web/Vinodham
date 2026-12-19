@@ -8,7 +8,11 @@ internal enum class StartScreen(val route: String, val label: Int) {
     Home("/home", R.string.nuvora_home),
     Explore("/explore", R.string.nuvora_explore),
     Search("/search", R.string.nuvora_search),
-    Library("/library", R.string.nuvora_watchlist),
+    Library("/library", R.string.nuvora_watchlist);
+
+    companion object {
+        val choices get() = entries.filterNot { BuildConfig.CATALOG_PREVIEW == "picker" && it == Explore }
+    }
 }
 
 internal enum class CatalogTitlePlacement(val id: String, val label: Int) {
@@ -231,7 +235,7 @@ internal class SettingsRepository(context: Context) {
         titlePosition = CatalogTitlePlacement.entries.firstOrNull { it.id == preferences.getString("title_position", null) }
             ?: CatalogTitlePlacement.Below,
         recordHistory = preferences.getBoolean("watch_history_enabled", true),
-        startScreen = StartScreen.entries.firstOrNull { it.route == preferences.getString("default_home_screen", null) }
+        startScreen = StartScreen.choices.firstOrNull { it.route == preferences.getString("default_home_screen", null) }
             ?: StartScreen.Home,
         wifiQuality = QualityPreference.entries.firstOrNull { it.name == preferences.getString("wifi_quality", null) }
             ?: QualityPreference.q1080,
