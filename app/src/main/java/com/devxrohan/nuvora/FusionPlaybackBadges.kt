@@ -2,6 +2,7 @@ package com.devxrohan.nuvora
 
 import android.content.Context
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -18,6 +20,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -115,26 +118,39 @@ internal fun StreamFormatBadges(
     } else emptyList()
     if (badges.isEmpty() && fallback.isEmpty() && size == null) return
     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        size?.let { Text(it, Modifier.padding(horizontal = 6.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall) }
+        size?.let { PlaybackBadgeLabel(it) }
         for (label in fallback) {
-            Text(label, Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            PlaybackBadgeLabel(label)
         }
         for (badge in badges) key(badge.imageUrl) {
             val bitmap by produceState(PlaybackBadgePack.cachedImage(badge.imageUrl), badge.imageUrl, artwork) {
                 if (value == null) value = PlaybackBadgePack.image(badge.imageUrl, artwork)
             }
-            Box(Modifier.height(if (playerHeader) 19.dp else 23.dp)
-                .padding(horizontal = 3.dp, vertical = 2.dp), contentAlignment = Alignment.Center) {
-                val imageHeight = if (playerHeader) 15.dp else 19.dp
-                val image = bitmap
-                if (image != null) {
+            val image = bitmap
+            if (image == null) {
+                PlaybackBadgeLabel(badge.label)
+            } else {
+                Box(Modifier.height(if (playerHeader) 19.dp else 23.dp)
+                    .padding(horizontal = 3.dp, vertical = 2.dp), contentAlignment = Alignment.Center) {
+                    val imageHeight = if (playerHeader) 15.dp else 19.dp
                     val aspect = image.width.toFloat() / image.height.coerceAtLeast(1)
                     Image(image.asImageBitmap(), badge.label, Modifier.height(imageHeight)
                         .width((imageHeight * aspect).coerceIn(16.dp, if (playerHeader) 78.dp else 92.dp)),
                         contentScale = ContentScale.Fit)
-                } else Text(badge.label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                }
             }
         }
     }
+}
+
+@Composable
+private fun PlaybackBadgeLabel(label: String) {
+    Text(
+        label,
+        Modifier.background(Color.Black.copy(alpha = .78f), RoundedCornerShape(4.dp))
+            .padding(horizontal = 5.dp, vertical = 2.dp),
+        color = Color.White,
+        style = MaterialTheme.typography.labelSmall,
+        maxLines = 1,
+    )
 }
