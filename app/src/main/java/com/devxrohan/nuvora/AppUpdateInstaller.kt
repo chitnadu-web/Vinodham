@@ -23,6 +23,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Request
 import java.io.File
 import java.io.IOException
@@ -180,7 +181,10 @@ internal object AppUpdateInstaller {
                     session.commit(callback.intentSender)
                 }
             }
-            return result.await().also { sessionId = null }
+            val status = withTimeoutOrNull(180_000L) { result.await() }
+                ?: return PackageInstaller.STATUS_FAILURE
+            sessionId = null
+            return status
         } finally {
             try {
                 if (registered) app.unregisterReceiver(receiver)

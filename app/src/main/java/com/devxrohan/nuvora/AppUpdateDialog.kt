@@ -107,13 +107,41 @@ internal fun AppUpdateDialog(
             operationError = R.string.update_installer_unavailable
         }
     }
-    val installPermission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (context.packageManager.canRequestPackageInstalls()) apk?.let(::install)
-        else if (television) offerBrowser = true
+    fun downloadUpdate() {
+        val available = release ?: return
+        val file = asset ?: return
+        downloading = true
+        progress = 0f
+        operationError = null
+        scope.launch {
+            try {
+                val prepared = AppUpdateInstaller.prepare(context, available, file) { progress = it }
+                apk = prepared
+                install(prepared)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                AppLogger.warn("Couldn't prepare app update", failure)
+                operationError = (failure as? UpdateApkException)?.messageResource ?: R.string.update_download_failed
+                if (television) openBrowser()
+            } finally {
+                downloading = false
+            }
+        }
     }
-    fun requestInstall(file: File) {
+    val installPermission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (context.packageManager.canRequestPackageInstalls()) {
-            install(file)
+            needsPermission = false
+            val prepared = apk
+            if (prepared != null) install(prepared) else downloadUpdate()
+        } else if (television) {
+            needsPermission = false
+            openBrowser()
+        }
+    }
+    fun requestInstall(file: File?) {
+        if (context.packageManager.canRequestPackageInstalls()) {
+            if (file != null) install(file) else downloadUpdate()
             return
         }
         needsPermission = true
@@ -184,23 +212,7 @@ internal fun AppUpdateDialog(
                     Text(appStringResource(if (needsPermission) R.string.update_allow_install else R.string.update_install))
                 }
                 release != null && asset != null -> DialogActionButton(enabled = !downloading, onClick = {
-                    downloading = true
-                    progress = 0f
-                    operationError = null
-                    scope.launch {
-                        try {
-                            apk = AppUpdateInstaller.prepare(context, release, asset) { progress = it }
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (failure: Exception) {
-                            AppLogger.warn("Couldn't prepare app update", failure)
-                            operationError = (failure as? UpdateApkException)?.messageResource ?: R.string.update_download_failed
-                            if (television) openBrowser()
-                        } finally {
-                            downloading = false
-                        }
-                        apk?.let(::requestInstall)
-                    }
+                    requestInstall(null)
                 }, modifier = Modifier.focusRequester(primaryFocus)) { Text(appStringResource(R.string.update_download)) }
                 result is AppUpdateState.Failed || result == AppUpdateState.NoRelease ->
                     DialogActionButton(onClick = { attempt++ }, modifier = Modifier.focusRequester(primaryFocus)) { Text(appStringResource(R.string.setup_retry)) }
