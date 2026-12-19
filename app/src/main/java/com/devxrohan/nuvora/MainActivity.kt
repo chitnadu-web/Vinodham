@@ -45,7 +45,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -200,12 +199,12 @@ class MainActivity : com.lagradost.cloudstream3.MainActivity() {
                 val didCheck = remember(providers, nuvio, addons) { mutableSetOf<String>() }
                 var updatedExtensions by remember { mutableStateOf(emptyList<String>()) }
                 val checkUpdates = preferences.setupComplete && preferences.autoUpdateExtensions && resumed
-                LaunchedEffect(providers, nuvio, addons, checkUpdates, playbackActive) {
+                val updateNuvio by nuvio.autoUpdateEnabled.collectAsState()
+                LaunchedEffect(providers, nuvio, addons, checkUpdates, updateNuvio, playbackActive) {
                     if (!checkUpdates || playbackActive) return@LaunchedEffect
-                    delay(12_000)
+                    delay(1_500)
                     suspend fun check(category: String, refresh: suspend () -> List<String>) {
                         if (category in didCheck) return
-                        snapshotFlow { playbackActive }.first { !it }
                         try { updatedExtensions = updatedExtensions + refresh(); didCheck.add(category) }
                         catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                         catch (failure: Exception) { AppLogger.warn("Couldn't update $category", failure) }
@@ -213,7 +212,7 @@ class MainActivity : com.lagradost.cloudstream3.MainActivity() {
                     fun logFailure(message: String) { AppLogger.warn(message) }
 
                     kotlinx.coroutines.coroutineScope {
-                        launch {
+                        if (updateNuvio) launch {
                             check("Nuvio scrapers") {
                                 nuvio.refreshAll(automatic = true, onFailure = ::logFailure).flatMap { report ->
                                     report.updated.map(NuvioScraper::name) +
@@ -221,10 +220,12 @@ class MainActivity : com.lagradost.cloudstream3.MainActivity() {
                                 }
                             }
                         }
-                        check("provider extensions") {
-                            providers.updateInstalled().also { it.failures.forEach(::logFailure) }.updated
+                        launch {
+                            check("provider extensions") {
+                                providers.updateInstalled().also { it.failures.forEach(::logFailure) }.updated
+                            }
                         }
-                        check("Stremio add-ons") { addons.refreshAll(onFailure = ::logFailure) }
+                        launch { check("Stremio add-ons") { addons.refreshAll(onFailure = ::logFailure) } }
                     }
                     if (updatedExtensions.isNotEmpty()) {
                         val names = updatedExtensions.distinct()
