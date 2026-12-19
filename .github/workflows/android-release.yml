@@ -45,6 +45,11 @@ jobs:
           grep -E '^> Task :app:minifyReleaseWithR8( |$)' "$RUNNER_TEMP/android-build.log"
           grep -E '^> Task :app:convertShrunkResourcesToBinaryRelease( |$)' "$RUNNER_TEMP/android-build.log"
           test -s app/build/outputs/mapping/release/mapping.txt
+      - name: Install optional APK recompressor
+        continue-on-error: true
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends advancecomp
       - name: Verify, compress, and sign release APKs
         env:
           RELEASE_TAG: ${{ inputs.tag }}
@@ -53,6 +58,7 @@ jobs:
           RELEASE_STORE_PASSWORD: ${{ secrets.NUVORA_RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_PASSWORD: ${{ secrets.NUVORA_RELEASE_KEY_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.NUVORA_RELEASE_KEY_ALIAS }}
+          GH_TOKEN: ${{ github.token }}
           EXPECTED_CERT: dce8024c3a35c1eac0ca8fdd499de3e89b516fd016002a9ec2cd68853d7e6cbf
         run: |
           set -euo pipefail
@@ -66,24 +72,46 @@ jobs:
           printf '%s' "$RELEASE_KEYSTORE" | base64 --decode > "$work/release.jks"
           tools="$ANDROID_HOME/build-tools/36.0.0"
           stripper="$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+          latest_tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          gh release download "$latest_tag" --repo "$GITHUB_REPOSITORY" \
+            --pattern '*-arm64-v8a.apk' --output "$work/latest.apk"
+          certificate_digest() {
+            "$tools/apksigner" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'
+          }
+          version_code() {
+            sed -n "s/.* versionCode='\([0-9][0-9]*\)'.*/\1/p" <<< "$1"
+          }
+          [[ "$(certificate_digest "$work/latest.apk")" == "$EXPECTED_CERT" ]]
+          latest_badging="$("$tools/aapt" dump badging "$work/latest.apk" | sed -n '1p')"
+          [[ "$latest_badging" == *"name='com.devxrohan.nuvora'"* ]]
+          latest_code="$(version_code "$latest_badging")"
+          [[ "$latest_code" =~ ^[0-9]+$ ]]
           mkdir -p dist
+          optimizer=()
+          if command -v advzip >/dev/null; then optimizer=(--optimizer "$(command -v advzip)"); fi
           abis=(arm64-v8a armeabi-v7a x86_64 x86)
           if [[ "$UNIVERSAL" == true ]]; then abis+=(universal); fi
           for abi in "${abis[@]}"; do
             source="app/build/outputs/apk/release/app-$abi-release-unsigned.apk"
-            python3 .github/release/verify_apk.py "$source"
             badging="$("$tools/aapt" dump badging "$source" | sed -n '1p')"
             [[ "$badging" == *"name='com.devxrohan.nuvora'"* ]]
             [[ "$badging" == *"versionName='${RELEASE_TAG#v}'"* ]]
+            code="$(version_code "$badging")"
+            if [[ ! "$code" =~ ^[0-9]+$ ]] || (( code <= latest_code )); then
+              echo "::error::Release versionCode must be greater than the published versionCode ($latest_code)."
+              exit 1
+            fi
             rm -f -- "$work/repacked.apk" "$work/aligned.apk"
-            python3 .github/release/repack_apk.py "$source" "$work/repacked.apk" --strip-tool "$stripper"
+            python3 .github/release/repack_apk.py "$source" "$work/repacked.apk" \
+              --strip-tool "$stripper" "${optimizer[@]}"
             "$tools/zipalign" -P 16 -f 4 "$work/repacked.apk" "$work/aligned.apk"
             target="dist/Nuvora-${RELEASE_TAG#v}-$abi.apk"
             "$tools/apksigner" sign --ks "$work/release.jks" --ks-key-alias "$RELEASE_KEY_ALIAS" \
               --ks-pass env:RELEASE_STORE_PASSWORD --key-pass env:RELEASE_KEY_PASSWORD \
               --v4-signing-enabled false --out "$target" "$work/aligned.apk"
             "$tools/zipalign" -c -P 16 4 "$target"
-            certificate="$("$tools/apksigner" verify --print-certs "$target" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+            python3 .github/release/verify_apk.py "$target" --dexdump "$tools/dexdump"
+            certificate="$(certificate_digest "$target")"
             [[ "$certificate" == "$EXPECTED_CERT" ]]
           done
           (cd dist && sha256sum -- *.apk > SHA256SUMS.txt)

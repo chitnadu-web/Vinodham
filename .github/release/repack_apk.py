@@ -33,7 +33,35 @@ def native_payload(entry, data, strip_tool):
     return stripped if len(stripped) < len(data) else data
 
 
-def repack(source, output, strip_tool):
+def optimize_deflate(output, expected, optimizer):
+    with TemporaryDirectory(prefix="nuvora-deflate-", dir=output.parent) as folder:
+        candidate = Path(folder, "optimized.apk")
+        with ZipFile(output) as original:
+            selected = {item.filename for item in original.infolist()
+                        if item.compress_type == ZIP_DEFLATED and item.compress_size >= 128 * 1024}
+            if not selected:
+                return
+            with ZipFile(candidate, "x") as compressed:
+                for entry in original.infolist():
+                    if entry.filename in selected:
+                        compressed.writestr(copy.copy(entry), original.read(entry), compresslevel=9)
+            try:
+                subprocess.run([optimizer, "-z", "-2", candidate], check=True, timeout=180)
+            except (OSError, subprocess.SubprocessError) as error:
+                print(f"Keeping baseline compression: {error}")
+                return
+            if contents(candidate) != {name: expected[name] for name in selected}:
+                print("Keeping baseline compression: optimized entries changed")
+                return
+            with ZipFile(candidate, "a") as compressed:
+                for entry in original.infolist():
+                    if entry.filename not in selected:
+                        compressed.writestr(copy.copy(entry), original.read(entry), compresslevel=9)
+        if contents(candidate) == expected and candidate.stat().st_size < output.stat().st_size:
+            candidate.replace(output)
+
+
+def repack(source, output, strip_tool, optimizer):
     if output.exists():
         raise FileExistsError(output)
     expected = contents(source)
@@ -49,6 +77,8 @@ def repack(source, output, strip_tool):
                 packed.writestr(metadata, payload, compresslevel=9)
         if contents(output) != expected:
             raise ValueError("Recompression changed APK contents")
+        if optimizer is not None:
+            optimize_deflate(output, expected, optimizer)
         if output.stat().st_size >= source.stat().st_size:
             shutil.copyfile(source, output)
         print(f"{output.name}: {source.stat().st_size:,} to {output.stat().st_size:,} bytes")
@@ -62,5 +92,6 @@ if __name__ == "__main__":
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--strip-tool", type=Path)
+    parser.add_argument("--optimizer", type=Path)
     args = parser.parse_args()
-    repack(args.source, args.output, args.strip_tool)
+    repack(args.source, args.output, args.strip_tool, args.optimizer)
