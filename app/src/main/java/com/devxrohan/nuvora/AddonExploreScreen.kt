@@ -42,13 +42,12 @@ internal fun AddonExploreScreen(
 ) {
     val continueWatching = LocalCatalogContinueWatching.current
     val installed by store.installed.collectAsState()
-    val catalogAddons by produceState(installed.filter(InstalledAddon::enabled), installed) {
-        value = installed.filter(InstalledAddon::enabled)
-        value = store.catalogAddons(installed)
+    val catalogAddons = remember(installed) {
+        installed.filter { it.enabled && it.hasResource("catalog") }
     }
     val mainKey by store.preferredCatalog.collectAsState()
     val available = remember(catalogAddons) {
-        catalogAddons.filter { it.enabled && it.hasResource("catalog") }.flatMap { addon ->
+        catalogAddons.flatMap { addon ->
             addon.catalogs.filter { "search" !in it.requiredOptions }.map { CatalogRow(addon, it) }
         }.distinctBy(CatalogRow::key)
     }

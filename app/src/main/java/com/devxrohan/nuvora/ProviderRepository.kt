@@ -155,18 +155,7 @@ internal class ProviderRepository(private val context: Context, private val engi
                     record.objects("plugins").mapNotNull { parsePlugin(it, address, address) }, record.text("refreshError"), record.text("iconUrl"))
             }.getOrNull()
         }
-        val known = savedRepositories.value.mapTo(mutableSetOf(), ExtensionRepository::url)
-        val removed = prefs.getStringSet(removedRepositoriesKey, null).orEmpty()
-        val defaults = withContext(Dispatchers.IO) { setupRepositories(context.assets) }
-        val additions = defaults.mapNotNull { preset ->
-            val url = requireHttps(preset.url).toString()
-            if (url in removed || !known.add(url)) null
-            else ExtensionRepository(preset.name, url, emptyList(), iconUrl = preset.icon)
-        }
-        if (additions.isEmpty()) syncEngineRepositories() else {
-            savedRepositories.value += additions
-            persistRepositories()
-        }
+        syncEngineRepositories()
         val files = readArray("installed").mapNotNull { record ->
             val origin = record.text("repository")?.let { it.toHttpUrlOrNull() } ?: return@mapNotNull null
             parsePlugin(record, origin, origin)?.let { it to artifact(it) }

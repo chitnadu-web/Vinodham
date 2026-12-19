@@ -243,17 +243,6 @@ internal class AddonRepository(context: Context) {
         return AddonMedia(addon, type, id, item)
     }
 
-    suspend fun catalogAddons(installed: List<InstalledAddon>): List<InstalledAddon> {
-        val active = installed.filter { it.enabled && it.hasResource("catalog") }
-        if (active.any { it.manifest.text("id") == cinemeta.manifest.text("id") } ||
-            installed.any { !it.enabled && it.manifest.text("id") == cinemeta.manifest.text("id") }) return active
-        val manifest = try { request(manifestUrl(cinemeta.address), ttl = 86_400_000, metadata = true) }
-        catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { null }
-        val fallback = manifest?.let { cinemeta.copy(manifest = it) } ?: cinemeta
-        return active + fallback
-    }
-
     suspend fun presetLogo(address: String): String? =
         request(manifestUrl(address), ttl = 86_400_000, metadata = true)?.text("logo")
 
@@ -316,8 +305,7 @@ internal class AddonRepository(context: Context) {
     ): List<AddonMedia> = coroutineScope {
         val installed = state.value
         val preferredKey = mainCatalog.value
-        val active = if (preferredKey == null) installed else catalogAddons(installed)
-        val preferred = active.firstOrNull { it.enabled && it.hasResource("catalog") && it.matchesMainCatalog(preferredKey) }
+        val preferred = installed.firstOrNull { it.enabled && it.hasResource("catalog") && it.matchesMainCatalog(preferredKey) }
         val targets = if (preferred != null) {
             preferred.catalogs.filter { catalog ->
                 (selected == null || preferred.address in selected) && catalog.searchable &&
@@ -328,10 +316,6 @@ internal class AddonRepository(context: Context) {
         }.flatMap { addon ->
             addon.catalogs.filter { it.searchable && it.requiredOptions.all { option -> option == "search" } }
                 .map { addon to it }
-        }.ifEmpty {
-            val disabled = installed.any { !it.enabled && it.manifest.text("id") == cinemeta.manifest.text("id") }
-            if (!disabled && (selected == null || cinemeta.address in selected)) cinemeta.catalogs.map { cinemeta to it }
-            else emptyList()
         }
         val slots = Semaphore(4)
         val arrivals = kotlinx.coroutines.channels.Channel<List<AddonMedia>>(capacity = 4)
