@@ -171,7 +171,7 @@ private fun SetupWelcome(requestNotifications: () -> Unit) {
         Text(appStringResource(R.string.setup_welcome_to_nuvora), style = MaterialTheme.typography.headlineMedium,
             textAlign = TextAlign.Center)
         SetupWelcomeAction(R.string.setup_star_github, star = true) {
-            open(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/devxrohan/Nuvora")))
+            open(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/chitnadu-web/Vinodham")))
         }
         if (Build.VERSION.SDK_INT >= 33) {
             SetupWelcomeAction(R.string.setup_allow_notifications, onClick = requestNotifications)

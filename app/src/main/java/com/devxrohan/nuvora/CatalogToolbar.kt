@@ -101,10 +101,13 @@ internal fun CatalogToolbar(solid: Boolean, scrollShade: Float = 0f, title: Stri
 
 @Composable
 internal fun NuvoraWordmark(height: Dp, modifier: Modifier = Modifier) {
-    Image(
-        painterResource(R.drawable.nuvora_wordmark),
-        contentDescription = appStringResource(R.string.app_name),
-        modifier = modifier.size(height * WordmarkAspectRatio, height),
+    Text(
+        "VINODHAM",
+        color = Color(0xFFE5B96B),
+        fontWeight = FontWeight.Black,
+        maxLines = 1,
+        style = MaterialTheme.typography.titleMedium,
+        modifier = modifier.height(height).wrapContentHeight(Alignment.CenterVertically),
     )
 }
 

@@ -396,7 +396,7 @@ internal class DownloadQueue private constructor(context: Context) {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, "$fileBase.${task.extension}")
             put(MediaStore.MediaColumns.MIME_TYPE, videoMime(task.extension))
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/Nuvora")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/Vinodham")
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         val uri = resolver.insert(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
@@ -420,7 +420,7 @@ internal class DownloadQueue private constructor(context: Context) {
         var folderUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
         val baseTitle = sanitizeSegment(task.item.title.substringBeforeLast(" · "))
         val segments = buildList {
-            add("Nuvora")
+            add("Vinodham")
             add(baseTitle.ifBlank { "Downloads" })
             val season = task.item.playbackSeason
             if (season != null && task.item.kind != MediaKind.movie) {

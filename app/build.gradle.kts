@@ -42,7 +42,7 @@ val liveDelay = providers.gradleProperty("NUVORA_LIVE_DELAY_MS")
 
 val releaseRepository = providers.gradleProperty("NUVORA_RELEASE_REPOSITORY")
     .map { value -> value.trim().takeIf { it.matches(Regex("[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}")) }.orEmpty() }
-    .orElse("devxrohan/Nuvora")
+    .orElse("chitnadu-web/Vinodham")
 
 val publicFields = listOf("TRAKT_CLIENT_ID", "SIMKL_CLIENT_ID", "ANIMESKIP_CLIENT_ID",
     "ANILIST_CLIENT_ID", "MAL_CLIENT_ID", "OPENSUBTITLES_API_KEY")
@@ -58,7 +58,7 @@ android {
     sourceSets["main"].kotlin.directories.add(rootProject.file("shared/catalog").absolutePath)
     sourceSets["main"].kotlin.directories.add(rootProject.file("shared/integrations").absolutePath)
     defaultConfig {
-        applicationId = "com.devxrohan.nuvora"
+        applicationId = "com.vinodham.app"
         minSdk = 26
         targetSdk = 35
         versionCode = 4

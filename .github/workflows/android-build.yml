@@ -1,0 +1,41 @@
+name: Build Vinodham
+on:
+  push:
+    branches: [feature/**]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vinodham-build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Install Android SDK components
+        run: sdkmanager --install "platforms;android-37.0" "build-tools;36.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
+      - name: Assemble debug APKs
+        env:
+          TMDB_FALLBACK_URL: ${{ secrets.TMDB_FALLBACK_URL }}
+        run: |
+          bash gradlew :app:assembleDebug \
+            -Pandroid.settings.executionProfile=ciOptimized \
+            -Pkotlin.compiler.execution.strategy=in-process \
+            --build-cache --max-workers=2 --console=plain \
+            -Dorg.gradle.jvmargs='-Xmx3g -XX:ActiveProcessorCount=2 -Dfile.encoding=UTF-8'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vinodham-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          compression-level: 0
