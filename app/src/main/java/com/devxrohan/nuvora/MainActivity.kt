@@ -592,6 +592,14 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
             library.setBookmarked(title.watchlistItem(), !saved)
         },
     )
+    fun playChannel(channel: LiveChannel) {
+        val cloudTitle = channel.title
+        if (cloudTitle != null) providerHero.play(cloudTitle)
+        else {
+            val item = MediaItem(channel.name, channel.url, channel.logo, kind = MediaKind.livestream, provider = channel.source, headers = channel.headers)
+            launchPlayback(PlaybackLaunch(item, StreamResult(channel.url, "Server", "Server", headers = channel.headers), skipFindingScreen = true))
+        }
+    }
     val tmdbHero = HeroActions<TmdbTitle>(
         open = { openCatalogDetails(it) },
         play = { title ->
@@ -1207,6 +1215,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                                             addonTitle = null
                                             openCatalogDetails(title, nuvioOnly = true)
                                         },
+                                        playChannel = ::playChannel,
                                     ) { title ->
                                         if (page == Destination.Search) {
                                             openCatalogDetails(null)
@@ -1237,14 +1246,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                                 }
                                 Destination.Launcher -> VinodhamLauncher(openLive = { page = Destination.LiveTv }, openMovies = { showSeries = false; page = Destination.Home }, openSeries = { showSeries = true; page = Destination.Home }, openSettings = { page = Destination.Settings })
                                 Destination.LiveTv -> routeState.SaveableStateProvider(page.name) {
-                                    LiveTvScreen(providers, providerCatalog) { channel ->
-                                        val cloudTitle = channel.title
-                                        if (cloudTitle != null) providerHero.play(cloudTitle)
-                                        else {
-                                            val item = MediaItem(channel.name, channel.url, channel.logo, kind = MediaKind.livestream, provider = channel.source, headers = channel.headers)
-                                            launchPlayback(PlaybackLaunch(item, StreamResult(channel.url, "Server", "Server", headers = channel.headers), skipFindingScreen = true))
-                                        }
-                                    }
+                                    LiveTvScreen(providers, providerCatalog, ::playChannel)
                                 }
                                 Destination.Downloads -> routeState.SaveableStateProvider(page.name) {
                                     DownloadsPanel(downloads, catalog) { item, stream -> launchPlayback(PlaybackLaunch(item, stream, skipFindingScreen = true)) }

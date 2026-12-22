@@ -37,9 +37,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 
 @Composable
@@ -75,6 +77,7 @@ internal fun ProviderBrowseScreen(
     nuvioBadge: Pair<String, String?>? = null,
     openAddon: (AddonMedia) -> Unit,
     openNuvio: (TmdbTitle) -> Unit,
+    playChannel: (LiveChannel) -> Unit,
     openTitle: (ProviderTitle) -> Unit,
 ) {
     val previewPicker = LocalPreviewCatalogPicker.current
@@ -136,6 +139,16 @@ internal fun ProviderBrowseScreen(
     val recents = if (search && (showSuggestions || term.isEmpty()))
         matchingSearchHistory(recent, typed, if (typed.isEmpty()) 10 else 4) else emptyList()
     val suggestions = catalogTitleSuggestions(artwork, tmdbKey, typed, foreground && search && showSuggestions)
+    val playlists = VinodhamAccess.catalog.playlists
+    // Playlist channels aren't part of any plugin, so they're matched separately. Null while the lists load.
+    val channelMatches by produceState<List<LiveChannel>?>(emptyList(), search, term, playlists) {
+        value = emptyList()
+        if (!search || homeSearchOnly || term.length < 2 || playlists.isEmpty()) return@produceState
+        value = null
+        val channels = LiveTv.load(playlists).channels
+        value = withContext(Dispatchers.Default) { channels.matching(term).take(100) }
+    }
+    val foundChannels = channelMatches.orEmpty()
 
     fun submit(text: String) {
         val normalized = text.trim()
@@ -325,7 +338,7 @@ internal fun ProviderBrowseScreen(
         val selectedShelf = shelves.firstOrNull { it.name == expanded }
         val errorMessage = restoreError ?: if (search) failure else (home as? ProviderHomeState.Failed)?.message
         val showCenteredError = remote && errorMessage != null && hero.isEmpty() && rows.isEmpty() &&
-            extraRows.isEmpty() && (search || watchHistory.isEmpty() && syncedProgress.isEmpty() && !syncFailed)
+            extraRows.isEmpty() && foundChannels.isEmpty() && (search || watchHistory.isEmpty() && syncedProgress.isEmpty() && !syncFailed)
         val initialLoading = !search && hero.isEmpty() && (!ready || (loading && active != null))
         val noProviders = ready && providers.isEmpty() && (!search || addons == null && nuvioKey == null)
         val centerEmptyHome = !search && noProviders && errorMessage == null && hero.isEmpty() &&
@@ -404,14 +417,30 @@ internal fun ProviderBrowseScreen(
                     if (initialLoading && errorMessage == null) items(2, key = { "pending-shelf:$it" }) {
                         CatalogShelfPlaceholder(showHeading = true, posterWidth = if (remote) televisionBrowseMetrics().posterWidth else 138.dp)
                     }
-                    if (errorMessage != null) item {
+                    if (foundChannels.isNotEmpty()) item(key = "search-channels") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Live TV channels", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleMedium)
+                            LazyRow(Modifier.focusGroup(), contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(foundChannels, key = LiveChannel::key) { channel ->
+                                    ChannelCard(channel, Modifier.width(230.dp)) {
+                                        suggestionPanel = false
+                                        searchHistory.record(term)
+                                        playChannel(channel)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (errorMessage != null && foundChannels.isEmpty()) item {
                         ProviderIssueCard(errorMessage, {
                     if (!search && activeRevision == null && active != null) browseScope.launch { store.retryProvider(active); retry++ }
                     else retry++
                 }, context = if (search) null else active?.name)
-                    } else if (noProviders) item {
+                    } else if (noProviders && foundChannels.isEmpty() && channelMatches != null) item {
                         emptyProviders()
-                    } else if (!loading && rows.isEmpty() && extraRows.isEmpty() && (!search || term.length > 1)) item {
+                    } else if (!loading && channelMatches?.isEmpty() == true && rows.isEmpty() && extraRows.isEmpty() &&
+                        (!search || term.length > 1)) item {
                         Text(appStringResource(R.string.app_text_no_results), Modifier.padding(horizontal = 16.dp))
                     }
                     if (search && bestMatches.isNotEmpty()) item(key = "search-best-matches") {

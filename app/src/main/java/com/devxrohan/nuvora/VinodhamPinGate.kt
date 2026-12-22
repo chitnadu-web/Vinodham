@@ -2,6 +2,8 @@ package com.devxrohan.nuvora
 
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
@@ -89,7 +91,7 @@ internal fun PinGate(content: @Composable () -> Unit) {
             true
         } else false
     }, color = MaterialTheme.colorScheme.background) {
-        Column(Modifier.safeDrawingPadding().fillMaxSize().padding(24.dp),
+        Column(Modifier.safeDrawingPadding().fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             NuvoraWordmark(28.dp)
             Spacer(Modifier.height(18.dp))

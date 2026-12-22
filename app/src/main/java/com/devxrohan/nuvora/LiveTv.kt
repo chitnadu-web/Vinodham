@@ -16,8 +16,10 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -52,6 +54,17 @@ private fun cloudChannel(category: String, title: ProviderTitle): LiveChannel {
 }
 
 internal data class LiveLoad(val channels: List<LiveChannel>, val failedPlaylists: List<String>)
+
+/** Every typed word has to appear in the channel's name, category or language. */
+internal fun List<LiveChannel>.matching(query: String): List<LiveChannel> {
+    val words = query.split(' ').filter { it.isNotBlank() }
+    if (words.isEmpty()) return this
+    return filter { channel ->
+        words.all { word ->
+            channel.name.contains(word, true) || channel.category.contains(word, true) || channel.language.contains(word, true)
+        }
+    }
+}
 
 internal object LiveTv {
     private const val MAX_PLAYLIST_BYTES = 24 * 1024 * 1024
@@ -177,6 +190,9 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
     var load by remember { mutableStateOf(LiveTv.cachedLoad(playlists)) }
     var category by rememberSaveable { mutableStateOf<String?>(null) }
     var language by rememberSaveable { mutableStateOf<String?>(null) }
+    var search by rememberSaveable { mutableStateOf("") }
+    val searchFocus = remember { FocusRequester() }
+    val focus = LocalFocusManager.current
     LaunchedEffect(playlists) { load = LiveTv.load(playlists) }
 
     val cloud = rememberContentRows(store, catalog, ContentArea.Live)
@@ -184,19 +200,31 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
         cloud.rows.flatMap { row -> row.titles.map { cloudChannel(row.name, it) } }.distinctBy { it.key }
     }
     val data = load
-    val channels = data?.channels.orEmpty() + cloudChannels
+    val channels = remember(data, cloudChannels) { data?.channels.orEmpty() + cloudChannels }
     if (data == null && channels.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         return
     }
     val failed = data?.failedPlaylists.orEmpty()
     // Only categories and languages that really have channels are offered.
-    val categories = channels.map { it.category }.distinct().sorted()
-    val languages = channels.map { it.language }.distinct().sorted()
-    val visible = channels.filter { (category == null || it.category == category) && (language == null || it.language == language) }
+    val categories = remember(channels) { channels.map { it.category }.distinct().sorted() }
+    val languages = remember(channels) { channels.map { it.language }.distinct().sorted() }
+    val visible = remember(channels, category, language, search) {
+        channels.filter { (category == null || it.category == category) && (language == null || it.language == language) }
+            .matching(search)
+    }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Live TV", style = MaterialTheme.typography.headlineMedium)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Live TV", style = MaterialTheme.typography.headlineMedium)
+            Box(Modifier.weight(1f)) {
+                CatalogSearchBox(
+                    query = search, label = "Search channels", requester = searchFocus, autoFocus = false,
+                    change = { search = it }, submit = { search = it.trim(); focus.clearFocus() }, options = null,
+                    filtered = false, recents = emptyList(), suggestions = emptyList(), clearHistory = {},
+                )
+            }
+        }
         if (categories.size > 1) FilterRow("Category", categories, category) { category = it }
         if (languages.size > 1) FilterRow("Language", languages, language) { language = it }
         if (failed.isNotEmpty()) {
@@ -210,6 +238,7 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
                     channels.isEmpty() && cloud.loading -> "Loading channels…"
                     channels.isEmpty() && failed.isNotEmpty() -> "Could not load the channels. Check your connection and try again."
                     channels.isEmpty() -> "No live channels are available for your PIN yet."
+                    search.isNotBlank() -> "No channels match \"${search.trim()}\"."
                     else -> "No channels match this filter."
                 }, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -239,11 +268,11 @@ private fun FilterRow(label: String, options: List<String>, selected: String?, o
 }
 
 @Composable
-private fun ChannelCard(channel: LiveChannel, onClick: () -> Unit) {
+internal fun ChannelCard(channel: LiveChannel, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val shape = RoundedCornerShape(14.dp)
     val logo by produceState<Bitmap?>(null, channel.logo) { value = LiveTv.logo(channel.logo, channel.headers) }
     Surface(onClick = onClick, shape = shape, color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth().tvFocusHighlight(shape)) {
+        modifier = modifier.fillMaxWidth().tvFocusHighlight(shape)) {
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
                 logo?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
