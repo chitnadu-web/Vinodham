@@ -24,6 +24,19 @@ jobs:
           packages: platform-tools
       - name: Install Android SDK components
         run: sdkmanager --install "platforms;android-37.0" "build-tools;36.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
+      # Every build must be signed with the same key, or a new APK can't install over the old one.
+      # The key is kept in the Actions cache, which GitHub clears after 7 days without a build.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: vinodham-debug-keystore-v1
+      - name: Create the debug signing key on first use
+        run: |
+          if [ ! -f ~/.android/debug.keystore ]; then
+            mkdir -p ~/.android
+            keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
       - name: Assemble debug APKs
         env:
           TMDB_FALLBACK_URL: ${{ secrets.TMDB_FALLBACK_URL }}
