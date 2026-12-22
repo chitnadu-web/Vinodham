@@ -16,6 +16,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import java.io.File
 
 internal enum class ContentArea(val label: String) {
     Movies("Movies"), Series("Series"), Live("Live TV");
@@ -37,13 +38,28 @@ private fun ProviderRef.areas(): Set<ContentArea> =
 private fun ProviderTitle.area(): ContentArea =
     provider.areas().singleOrNull()?.takeIf { contentType == null } ?: ContentArea.of(kind, contentType)
 
+/**
+ * The section a title is listed in, limited to those the admin ticked for its plugin. A plugin whose declared types
+ * match none of the ticks is placed where the admin put it.
+ */
+private fun ProviderTitle.areaWithin(allowed: Set<ContentArea>): ContentArea? {
+    val detected = area()
+    if (detected in allowed) return detected
+    return allowed.firstOrNull()?.takeIf { provider.areas().none { it in allowed } }
+}
+
 internal data class ContentRows(val rows: List<ProviderSection>, val loading: Boolean, val hasSources: Boolean)
 
 /** One catalogue merged from every installed source, so source names never appear. */
-private fun mergeRows(providers: List<ProviderRef>, results: Map<String, List<ProviderSection>>, area: ContentArea): List<ProviderSection> {
+private fun mergeRows(
+    providers: List<ProviderRef>,
+    results: Map<String, List<ProviderSection>>,
+    area: ContentArea,
+    ticked: Map<File, Set<ContentArea>>,
+): List<ProviderSection> {
     val merged = LinkedHashMap<String, Pair<String, MutableList<ProviderTitle>>>()
     for (provider in providers) for (section in results[provider.key].orEmpty()) {
-        val titles = section.titles.filter { it.area() == area }
+        val titles = section.titles.filter { it.areaWithin(ticked[provider.file].orEmpty()) == area }
         if (titles.isEmpty()) continue
         val name = section.name.replace(provider.name, "", ignoreCase = true)
             .trim(' ', '-', '|', ':', '•').ifBlank { area.label }
@@ -62,18 +78,24 @@ internal fun rememberContentRows(store: ProviderRepository, catalog: ProviderCat
         catch (_: Exception) { }
         restored = true
     }
-    val providers = remember(installed, restored, area) {
+    val repos = VinodhamAccess.catalog.repos
+    val ticked = remember(installed, repos) {
+        installed.associate { plugin ->
+            plugin.file to repos.flatMap { it.plugins[plugin.metadata.internalName].orEmpty() }.toSet()
+        }
+    }
+    val providers = remember(ticked, restored, area) {
         store.registeredProviders(includeStartupCache = true)
-            .filter { it.hasHome && (it.contentTypes.isEmpty() || area in it.areas()) }
+            .filter { it.hasHome && area in ticked[it.file].orEmpty() }
     }
     var rows by remember(area) { mutableStateOf(emptyList<ProviderSection>()) }
     var loading by remember(area) { mutableStateOf(true) }
-    LaunchedEffect(providers, area, retry) {
+    LaunchedEffect(providers, ticked, area, retry) {
         loading = true
         val results = HashMap<String, List<ProviderSection>>()
         fun publish(provider: ProviderRef, sections: List<ProviderSection>) {
             results[provider.key] = sections
-            rows = mergeRows(providers, results, area)
+            rows = mergeRows(providers, results, area, ticked)
         }
         if (providers.isEmpty()) rows = emptyList()
         val slots = Semaphore(4)

@@ -284,6 +284,9 @@ internal class ProviderRepository(private val context: Context, private val engi
                         failures += "${entry.name}: ${failure.message ?: "Couldn't install"}"
                     }
                 }
+                val working = savedPlugins.value.filter { it.metadata.repository == url && it.capabilities.isNotEmpty() }
+                    .map { it.metadata.internalName }
+                (selected - working.toSet()).forEach { failures += "$it: not loaded" }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {

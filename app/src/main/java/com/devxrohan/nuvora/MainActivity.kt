@@ -353,7 +353,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
         providers.restore()
     }
     val assignedRepositories = VinodhamAccess.catalog.repos.groupBy { it.url }
-        .mapValues { (_, rows) -> rows.flatMap { it.plugins }.toSet() }
+        .mapValues { (_, rows) -> rows.flatMap { it.plugins.keys }.toSet() }
     val signedIn = VinodhamAccess.signedIn
     LaunchedEffect(providers, assignedRepositories, signedIn) {
         // Signed out means the catalog is empty only until the next PIN, so keep what is installed.
