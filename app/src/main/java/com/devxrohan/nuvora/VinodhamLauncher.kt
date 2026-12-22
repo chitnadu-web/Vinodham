@@ -12,11 +12,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 
 @Composable
-internal fun VinodhamLauncher(openLive: () -> Unit, openMovies: () -> Unit, openSeries: () -> Unit, openSettings: () -> Unit) {
+internal fun VinodhamLauncher(store: ProviderRepository, openLive: () -> Unit, openMovies: () -> Unit, openSeries: () -> Unit,
+    openSettings: () -> Unit) {
     val context = LocalContext.current
+    var choosing by remember { mutableStateOf(false) }
+    if (choosing) VinodhamProvidersDialog(store) { choosing = false }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
     // Picks up playlists and repositories the admin changed since sign-in.
@@ -24,6 +30,7 @@ internal fun VinodhamLauncher(openLive: () -> Unit, openMovies: () -> Unit, open
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Vinodham", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.weight(1f))
+            TextButton({ choosing = true }, Modifier.tvFocusHighlight(RoundedCornerShape(12.dp))) { Text("Providers") }
             TextButton(openSettings, Modifier.tvFocusHighlight(RoundedCornerShape(12.dp))) { Text("Settings") }
             TextButton({ VinodhamAccess.signOut(context) }, Modifier.tvFocusHighlight(RoundedCornerShape(12.dp))) { Text("Switch PIN") }
         }

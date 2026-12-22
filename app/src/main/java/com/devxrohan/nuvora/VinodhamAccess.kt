@@ -23,7 +23,8 @@ internal object VinodhamAccess {
     /** [plugins] maps each ticked plugin to the sections the admin wants it in. */
     data class Repo(val id: String, val name: String, val url: String, val language: String,
         val plugins: Map<String, Set<ContentArea>>)
-    data class Catalog(val playlists: List<Playlist>, val repos: List<Repo>) {
+    /** [onlyLanguages] is what the admin ticked for this PIN; empty means every language. */
+    data class Catalog(val playlists: List<Playlist>, val repos: List<Repo>, val onlyLanguages: List<String> = emptyList()) {
         /** Only languages that actually have content for this PIN. */
         val languages: List<String> get() = (playlists.map { it.language } + repos.map { it.language }).distinct().sorted()
         val categories: List<String> get() = playlists.map { it.category }.distinct().sorted()
@@ -82,6 +83,9 @@ internal object VinodhamAccess {
                 Repo(it.getString("id"), it.getString("name"), it.getString("url"), it.getString("language"),
                     (0 until plugins.length()).associate { parsePlugin(plugins.getString(it)) })
             },
+            json.optJSONArray("languages")?.let { values ->
+                (0 until values.length()).map { values.getString(it).replaceFirstChar(Char::uppercase) }
+            }.orEmpty(),
         )
     }
 

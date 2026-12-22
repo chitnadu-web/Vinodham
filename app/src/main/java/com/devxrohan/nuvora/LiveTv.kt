@@ -228,32 +228,38 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
         return
     }
     val failed = data?.failedPlaylists.orEmpty()
-    val categories = remember(channels) {
-        (listOf(SPORTS) + MAIN_LANGUAGES + channels.map { it.language }.filter { it != "Other" }.sorted())
+    val only = VinodhamAccess.catalog.onlyLanguages
+    val categories = remember(channels, only) {
+        (listOf(SPORTS) + only.ifEmpty { MAIN_LANGUAGES + channels.map { it.language }.filter { it != "Other" }.sorted() })
             .distinctBy { it.lowercase() }
     }
     // A plugin's home page only carries some of its channels, so a search or a language asks the plugins as well.
     val providers = remember(cloud.providers, sports.providers) { (cloud.providers + sports.providers).distinctBy { it.key } }
     var searching by remember { mutableStateOf(false) }
-    val found by produceState(emptyList<LiveChannel>(), search, category, providers) {
+    val found by produceState(emptyList<LiveChannel>(), search, category, providers, only) {
         value = emptyList()
         val typed = search.trim().takeIf { it.length >= 2 }
-        val language = category?.takeIf { typed == null && it != SPORTS }
-        val term = typed ?: language
-        searching = term != null && providers.isNotEmpty()
-        if (term == null || providers.isEmpty()) return@produceState
+        val languages = when {
+            typed != null || category == SPORTS -> emptyList()
+            else -> category?.let(::listOf) ?: only
+        }
+        val terms = typed?.let(::listOf) ?: languages
+        searching = terms.isNotEmpty() && providers.isNotEmpty()
+        if (!searching) return@produceState
         delay(600)
-        catalog.searchAll(providers, term) { _, section ->
+        for (term in terms) catalog.searchAll(providers, term) { _, section ->
             value = value + section.titles.filter { cloud.belongs(it) || sports.belongs(it) }.map {
-                val channel = cloudChannel(language ?: "Search results", it, sports.belongs(it))
-                if (language == null) channel else channel.copy(language = language)
+                val channel = cloudChannel(if (typed == null) term else "Search results", it, sports.belongs(it))
+                if (typed == null) channel.copy(language = term) else channel
             }
         }
         searching = false
     }
-    val visible = remember(channels, found, category, search) {
+    val visible = remember(channels, found, category, search, only) {
         (channels.matching(search) + found)
             .filter { channel -> category?.let { channel.inCategory(it) } ?: true }
+            // Sports channels the admin ticked stay, whatever their language.
+            .filter { channel -> only.isEmpty() || channel.inCategory(SPORTS) || only.any { channel.inCategory(it) } }
             .distinctBy { "${it.source}|${it.url}" }
             .sortedWith(BY_NAME)
     }

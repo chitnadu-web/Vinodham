@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
@@ -97,9 +98,12 @@ internal fun rememberContentRows(store: ProviderRepository, catalog: ProviderCat
             plugin.file to repos.flatMap { it.plugins[plugin.metadata.internalName].orEmpty() }.toSet()
         }
     }
-    val providers = remember(ticked, restored, area) {
+    val context = LocalContext.current
+    remember { HiddenProviders.load(context) }
+    val hidden = HiddenProviders.names
+    val providers = remember(ticked, restored, area, hidden) {
         store.registeredProviders(includeStartupCache = true)
-            .filter { it.hasHome && area in ticked[it.file].orEmpty() }
+            .filter { it.hasHome && area in ticked[it.file].orEmpty() && it.name !in hidden }
     }
     var rows by remember(area) { mutableStateOf(emptyList<ProviderSection>()) }
     var loading by remember(area) { mutableStateOf(true) }
@@ -153,29 +157,35 @@ internal fun VinodhamBrowseScreen(
 ) {
     var retry by rememberSaveable { mutableIntStateOf(0) }
     val content = rememberContentRows(store, catalog, area, retry)
-    var language by rememberSaveable(area) { mutableStateOf<String?>(null) }
-    val languages = remember(content.rows) {
-        val declared = content.rows.flatMap { row -> row.titles.mapNotNull { it.provider.languageName() } }
-        (MAIN_LANGUAGES + declared.sorted()).distinctBy { it.lowercase() }
+    var picked by rememberSaveable(area) { mutableStateOf<String?>(null) }
+    val only = VinodhamAccess.catalog.onlyLanguages
+    val languages = remember(content.rows, only) {
+        only.ifEmpty {
+            val declared = content.rows.flatMap { row -> row.titles.mapNotNull { it.provider.languageName() } }
+            (MAIN_LANGUAGES + declared.sorted()).distinctBy { it.lowercase() }
+        }
     }
-    // Home pages only carry some titles, so choosing a language asks the plugins for more.
+    val language = picked?.takeIf { only.isEmpty() || it in only }
+    // Empty means no language filter.
+    val wanted = language?.let(::listOf) ?: only
+    // Home pages only carry some titles, so a language filter asks the plugins for more.
     var searching by remember { mutableStateOf(false) }
-    val found by produceState(emptyList<ProviderTitle>(), area, language, content.providers) {
+    val found by produceState(emptyList<ProviderTitle>(), area, wanted, content.providers) {
         value = emptyList()
         // Searching for "English" would only match titles with that word in them.
-        val term = language?.takeIf { it in MAIN_LANGUAGES }
-        searching = term != null && content.providers.isNotEmpty()
-        if (term == null || content.providers.isEmpty()) return@produceState
-        catalog.searchAll(content.providers, term) { _, section ->
+        val terms = wanted.filter { it in MAIN_LANGUAGES }
+        searching = terms.isNotEmpty() && content.providers.isNotEmpty()
+        if (!searching) return@produceState
+        for (term in terms) catalog.searchAll(content.providers, term) { _, section ->
             value = (value + section.titles.filter { content.belongs(it) && (it.isIn(term) || it.name.contains(term, true)) })
                 .distinctBy(ProviderTitle::key)
         }
         searching = false
     }
-    val rows = remember(content.rows, language) {
-        val selected = language ?: return@remember content.rows
-        content.rows.mapNotNull { row ->
-            row.copy(titles = row.titles.filter { it.isIn(selected, row.name) }).takeIf { it.titles.isNotEmpty() }
+    val rows = remember(content.rows, wanted) {
+        if (wanted.isEmpty()) content.rows else content.rows.mapNotNull { row ->
+            row.copy(titles = row.titles.filter { title -> wanted.any { title.isIn(it, row.name) } })
+                .takeIf { it.titles.isNotEmpty() }
         }
     }
     val more = remember(rows, found) {
@@ -188,11 +198,12 @@ internal fun VinodhamBrowseScreen(
         item(key = "heading") {
             Text(area.label, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.headlineMedium)
         }
-        item(key = "languages") {
-            Box(Modifier.padding(horizontal = 16.dp)) { FilterRow("Language", languages, language) { language = it } }
+        if (only.size != 1) item(key = "languages") {
+            Box(Modifier.padding(horizontal = 16.dp)) { FilterRow("Language", languages, language) { picked = it } }
         }
         item(key = "continue") { continueWatching() }
-        val sections = if (more.isEmpty()) rows else rows + ProviderSection("More in $language", more, "language-search")
+        val heading = wanted.singleOrNull()?.let { "More in $it" } ?: "More"
+        val sections = if (more.isEmpty()) rows else rows + ProviderSection(heading, more, "language-search")
         items(sections, key = { "row:${it.id}" }) { section ->
             ProviderBrowseSection(section.name) {
                 LazyRow(Modifier.focusGroup(), contentPadding = PaddingValues(horizontal = 16.dp),
@@ -205,9 +216,10 @@ internal fun VinodhamBrowseScreen(
         }
         if (loading) item(key = "loading") {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-        } else if (language != null && sections.isEmpty()) item(key = "no-language") {
+        } else if (wanted.isNotEmpty() && content.rows.isNotEmpty() && sections.isEmpty()) item(key = "no-language") {
             Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                Text("No $language ${area.label.lowercase()} found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("No ${wanted.joinToString(" or ")} ${area.label.lowercase()} found.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else if (content.rows.isEmpty()) item(key = "empty") {
             Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally,

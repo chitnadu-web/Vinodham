@@ -1244,7 +1244,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                                         }
                                     }
                                 }
-                                Destination.Launcher -> VinodhamLauncher(openLive = { page = Destination.LiveTv }, openMovies = { showSeries = false; page = Destination.Home }, openSeries = { showSeries = true; page = Destination.Home }, openSettings = { page = Destination.Settings })
+                                Destination.Launcher -> VinodhamLauncher(providers, openLive = { page = Destination.LiveTv }, openMovies = { showSeries = false; page = Destination.Home }, openSeries = { showSeries = true; page = Destination.Home }, openSettings = { page = Destination.Settings })
                                 Destination.LiveTv -> routeState.SaveableStateProvider(page.name) {
                                     LiveTvScreen(providers, providerCatalog, ::playChannel)
                                 }

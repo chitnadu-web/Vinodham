@@ -203,7 +203,7 @@ function pinEditor(current) {
   function showContent() {
     const allowed = (set, value) => !set.size || set.has(value.toLowerCase());
     const playlists = data.playlists.filter(p => p.enabled && allowed(chosen.language, p.language) && allowed(chosen.category, p.category));
-    const repos = data.repos.filter(r => r.enabled && allowed(chosen.language, r.language));
+    const repos = data.repos.filter(r => r.enabled);
     preview.replaceChildren(
       ...playlists.map(p => h("div", { className: "item" },
         h("div", {}, "Live: " + p.name, h("div", { className: "muted" }, `${p.category} · ${p.language}`)),
@@ -214,7 +214,7 @@ function pinEditor(current) {
         h("button", { type: "button", onclick: () => edit("repos", r.id) }, "Edit"))));
     if (!preview.children.length) preview.append(h("p", { className: "muted" }, "This PIN sees nothing."));
   }
-  const languages = choices("language", [...data.playlists, ...data.repos].map(row => row.language));
+  const languages = choices("language", [...LANGUAGES, ...data.playlists.map(row => row.language)]);
   const categories = choices("category", data.playlists.map(row => row.category));
   showContent();
 
@@ -246,7 +246,8 @@ function pinEditor(current) {
     h("h2", {}, current ? "PIN " + current.pin : "New PIN"),
     h("div", { className: "row" }, field("PIN (6 digits)", pin), field("Note", note), field("Expires (empty = never)", expires), field("Max devices", max)),
     h("div", { className: "checks" }, enabled.node),
-    h("h3", {}, "Languages"), h("p", { className: "muted" }, "Nothing ticked = all languages."), languages,
+    h("h3", {}, "Languages to show in the app"),
+    h("p", { className: "muted" }, "Tick Telugu to show only Telugu. Nothing ticked = all languages."), languages,
     h("h3", {}, "Live TV categories"), h("p", { className: "muted" }, "Nothing ticked = all categories."), categories,
     h("h3", {}, "What this PIN sees"), preview,
     current ? [h("h3", {}, "Devices"),
