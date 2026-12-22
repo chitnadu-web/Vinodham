@@ -306,6 +306,8 @@ internal enum class Destination(val label: Int, val icon: Int? = null) {
     Nuvio(R.string.nuvora_nuvio_plugins),
     Accounts(R.string.nuvora_accounts),
     Player(R.string.nuvora_player),
+    Launcher(R.string.nuvora_home),
+    LiveTv(R.string.nuvora_home),
 }
 
 @Composable
@@ -325,8 +327,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
     val homePage = if (catalogHome) Destination.Explore else Destination.Home
     var sourcePickerOpen by remember { mutableStateOf(false) }
     var sourcePickerSession by remember { mutableIntStateOf(0) }
-    var page by rememberSaveable { mutableStateOf(if (catalogHome) homePage else if (settings.startScreen == StartScreen.Library) Destination.Watchlist
-        else Destination.valueOf(settings.startScreen.name)) }
+    var page by rememberSaveable { mutableStateOf(Destination.Launcher) }
     var selected by remember { mutableStateOf<TmdbTitle?>(null) }
     val trackerSessions by tracking.sessions.collectAsState()
     val traktRevision by tracking.traktSessionRevision.collectAsState()
@@ -1000,7 +1001,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
     val previewEnabled = catalogPreview.isNotEmpty()
     val navigationPage = if (previewEnabled && page == Destination.Explore) Destination.Home else page
     val primary = Destination.entries.filterNot {
-        it in subpages || television && it == Destination.Downloads || previewEnabled && it == Destination.Explore
+        it in subpages || it == Destination.Launcher || it == Destination.LiveTv || television && it == Destination.Downloads || previewEnabled && it == Destination.Explore
     }
     var searchFromHome by rememberSaveable { mutableStateOf(false) }
     var searchFocusRequest by remember { mutableIntStateOf(0) }
@@ -1013,8 +1014,8 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
     }
     BackHandler(subpage) { page = Destination.Settings }
     BackHandler(page == Destination.Search && searchFromHome, onBack = ::returnToHomeFromSearch)
-    BackHandler(page != homePage && !subpage && !(page == Destination.Search && searchFromHome)) {
-        page = homePage
+    BackHandler(page != Destination.Launcher && !subpage && !(page == Destination.Search && searchFromHome)) {
+        page = Destination.Launcher
     }
     val tvDetailsOpen = television &&
         (selected != null || providerTitle != null || addonTitle != null)
@@ -1201,6 +1202,11 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                                                 pickMode = repository::setExploreMode, heroActions = addonHero) { addonTitle = it }
                                         }
                                     }
+                                }
+                                Destination.Launcher -> VinodhamLauncher(openLive = { page = Destination.LiveTv }, openMovies = { page = Destination.Home }, openSeries = { page = Destination.Home }, openSettings = { page = Destination.Settings })
+                                Destination.LiveTv -> LiveTvScreen { channel ->
+                                    val item = MediaItem(channel.name, channel.url, channel.logo, kind = MediaKind.livestream, provider = channel.source, headers = channel.headers)
+                                    launchPlayback(PlaybackLaunch(item, StreamResult(channel.url, channel.source, channel.source, headers = channel.headers), skipFindingScreen = true))
                                 }
                                 Destination.Downloads -> routeState.SaveableStateProvider(page.name) {
                                     DownloadsPanel(downloads, catalog) { item, stream -> launchPlayback(PlaybackLaunch(item, stream, skipFindingScreen = true)) }
