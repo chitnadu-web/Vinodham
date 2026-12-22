@@ -26,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -209,9 +210,23 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
     // Only categories and languages that really have channels are offered.
     val categories = remember(channels) { channels.map { it.category }.distinct().sorted() }
     val languages = remember(channels) { channels.map { it.language }.distinct().sorted() }
-    val visible = remember(channels, category, language, search) {
-        channels.filter { (category == null || it.category == category) && (language == null || it.language == language) }
-            .matching(search)
+    // A plugin's home page only carries some of its channels, so a search asks the plugins as well.
+    var searching by remember { mutableStateOf(false) }
+    val found by produceState(emptyList<LiveChannel>(), search, cloud.providers) {
+        value = emptyList()
+        val term = search.trim()
+        searching = term.length >= 2 && cloud.providers.isNotEmpty()
+        if (!searching) return@produceState
+        delay(600)
+        catalog.searchAll(cloud.providers, term) { _, section ->
+            value = value + section.titles.filter(cloud.belongs).map { cloudChannel("Search results", it) }
+        }
+        searching = false
+    }
+    val visible = remember(channels, found, category, language, search) {
+        (channels.matching(search) + found)
+            .filter { (category == null || it.category == category) && (language == null || it.language == language) }
+            .distinctBy { "${it.source}|${it.url}" }
     }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -235,6 +250,7 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
         if (visible.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(when {
+                    searching -> "Searching…"
                     channels.isEmpty() && cloud.loading -> "Loading channels…"
                     channels.isEmpty() && failed.isNotEmpty() -> "Could not load the channels. Check your connection and try again."
                     channels.isEmpty() -> "No live channels are available for your PIN yet."

@@ -307,6 +307,8 @@ internal fun ProviderBrowseScreen(
         if (watchHistory.none { it.item.url == card }) showWatchActions(null)
     }
     val listState = rememberLazyListState()
+    // The channel row can arrive after the other results, which would leave it scrolled out of sight above them.
+    LaunchedEffect(foundChannels.isNotEmpty()) { if (foundChannels.isNotEmpty()) listState.scrollToItem(0) }
     val browseScope = rememberCoroutineScope()
     val visibleSuggestions = suggestions.excludeSearchHistory(recents) { it }
     val dismissOutsideWatchCard = if (!search && watchActionsFor != null) {

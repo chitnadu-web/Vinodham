@@ -48,7 +48,15 @@ private fun ProviderTitle.areaWithin(allowed: Set<ContentArea>): ContentArea? {
     return allowed.firstOrNull()?.takeIf { provider.areas().none { it in allowed } }
 }
 
-internal data class ContentRows(val rows: List<ProviderSection>, val loading: Boolean, val hasSources: Boolean)
+internal data class ContentRows(
+    val rows: List<ProviderSection>,
+    val loading: Boolean,
+    val providers: List<ProviderRef>,
+    /** Whether a title from these providers is listed in this section. */
+    val belongs: (ProviderTitle) -> Boolean,
+) {
+    val hasSources get() = providers.isNotEmpty()
+}
 
 /** One catalogue merged from every installed source, so source names never appear. */
 private fun mergeRows(
@@ -117,7 +125,9 @@ internal fun rememberContentRows(store: ProviderRepository, catalog: ProviderCat
         }
         loading = false
     }
-    return ContentRows(rows, loading || !restored, providers.isNotEmpty())
+    return ContentRows(rows, loading || !restored, providers) {
+        it.areaWithin(ticked[it.provider.file].orEmpty()) == area
+    }
 }
 
 @Composable
