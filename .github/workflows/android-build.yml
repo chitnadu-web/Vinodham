@@ -40,12 +40,21 @@ jobs:
       - name: Assemble debug APKs
         env:
           TMDB_FALLBACK_URL: ${{ secrets.TMDB_FALLBACK_URL }}
+          # The runner sets XDG_CONFIG_HOME, which would make Gradle look for the key somewhere else.
+          ANDROID_USER_HOME: /home/runner/.android
         run: |
           bash gradlew :app:assembleDebug \
             -Pandroid.settings.executionProfile=ciOptimized \
             -Pkotlin.compiler.execution.strategy=in-process \
             --build-cache --max-workers=2 --console=plain \
             -Dorg.gradle.jvmargs='-Xmx3g -XX:ActiveProcessorCount=2 -Dfile.encoding=UTF-8'
+      - name: Check the APK is signed with the saved key
+        run: |
+          key=$(keytool -list -v -keystore ~/.android/debug.keystore -storepass android | grep -m1 'SHA256:' | awk '{print $2}' | tr -d ':' | tr 'A-F' 'a-f')
+          apk=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/*arm64*.apk | grep -m1 'SHA-256 digest' | awk '{print $NF}')
+          echo "saved key: $key"
+          echo "apk:       $apk"
+          test "$key" = "$apk"
       - uses: actions/upload-artifact@v4
         with:
           name: Vinodham-debug-apk
