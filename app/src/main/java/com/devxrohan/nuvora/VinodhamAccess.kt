@@ -18,7 +18,7 @@ import java.net.URL
  * PIN access. The app only ever calls the Supabase functions in supabase/migrations/001_vinodham_access.sql with the
  * publishable key; every table is closed to it. The server decides which playlists and repositories a PIN may use.
  */
-object VinodhamAccess {
+internal object VinodhamAccess {
     data class Playlist(val id: String, val name: String, val url: String, val category: String, val language: String)
     /** [plugins] maps each ticked plugin to the sections the admin wants it in. */
     data class Repo(val id: String, val name: String, val url: String, val language: String,
