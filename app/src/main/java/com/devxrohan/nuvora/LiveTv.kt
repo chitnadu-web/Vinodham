@@ -51,16 +51,17 @@ internal data class LiveChannel(
     val key get() = "$category|$source|$url"
 }
 
-private fun cloudChannel(category: String, title: ProviderTitle, sports: Boolean): LiveChannel {
-    val language = title.provider.language?.takeIf { it.isNotBlank() }
-        ?.let { java.util.Locale.forLanguageTag(it).getDisplayLanguage(java.util.Locale.ENGLISH).ifBlank { it } }
-    return LiveChannel(title.name.ifBlank { "Live channel" }, title.poster.orEmpty(), category, language ?: "Other",
-        title.provider.key, title.url, title.posterHeaders, title, sports)
-}
+/** The language a plugin declares for itself, spelled out. */
+internal fun ProviderRef.languageName(): String? = language?.takeIf { it.isNotBlank() }
+    ?.let { java.util.Locale.forLanguageTag(it).getDisplayLanguage(java.util.Locale.ENGLISH).ifBlank { it } }
+
+private fun cloudChannel(category: String, title: ProviderTitle, sports: Boolean) = LiveChannel(
+    title.name.ifBlank { "Live channel" }, title.poster.orEmpty(), category, title.provider.languageName() ?: "Other",
+    title.provider.key, title.url, title.posterHeaders, title, sports)
 
 private const val SPORTS = "Sports"
 // Always offered: most of their channels only turn up when the plugins are searched.
-private val MAIN_LANGUAGES = listOf("Telugu", "Tamil", "Malayalam", "Kannada", "Hindi")
+internal val MAIN_LANGUAGES = listOf("Telugu", "Tamil", "Malayalam", "Kannada", "Hindi")
 
 // Lists tag names with a region, as in "IN| " or "ASIA-IN| "; channels are ordered by what follows.
 private val REGION_PREFIX = Regex("""^\s*\|?\s*[A-Za-z]{2,5}(?:[- ][A-Za-z]{2,3})?\s*[|:]\s*""")
@@ -306,7 +307,7 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
 }
 
 @Composable
-private fun FilterRow(label: String, options: List<String>, selected: String?, onSelect: (String?) -> Unit) {
+internal fun FilterRow(label: String, options: List<String>, selected: String?, onSelect: (String?) -> Unit) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         item { Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 4.dp)) }
         item {

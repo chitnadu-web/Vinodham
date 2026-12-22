@@ -135,6 +135,12 @@ internal fun rememberContentRows(store: ProviderRepository, catalog: ProviderCat
     }
 }
 
+// A language written in the title or row name wins over the plugin's own, which may carry dubs of several.
+private fun ProviderTitle.isIn(language: String, row: String = ""): Boolean {
+    val named = MAIN_LANGUAGES.filter { name.contains(it, true) || row.contains(it, true) }
+    return if (named.isEmpty()) provider.languageName().equals(language, true) else language in named
+}
+
 @Composable
 internal fun VinodhamBrowseScreen(
     area: ContentArea,
@@ -147,13 +153,47 @@ internal fun VinodhamBrowseScreen(
 ) {
     var retry by rememberSaveable { mutableIntStateOf(0) }
     val content = rememberContentRows(store, catalog, area, retry)
+    var language by rememberSaveable(area) { mutableStateOf<String?>(null) }
+    val languages = remember(content.rows) {
+        val declared = content.rows.flatMap { row -> row.titles.mapNotNull { it.provider.languageName() } }
+        (MAIN_LANGUAGES + declared.sorted()).distinctBy { it.lowercase() }
+    }
+    // Home pages only carry some titles, so choosing a language asks the plugins for more.
+    var searching by remember { mutableStateOf(false) }
+    val found by produceState(emptyList<ProviderTitle>(), area, language, content.providers) {
+        value = emptyList()
+        // Searching for "English" would only match titles with that word in them.
+        val term = language?.takeIf { it in MAIN_LANGUAGES }
+        searching = term != null && content.providers.isNotEmpty()
+        if (term == null || content.providers.isEmpty()) return@produceState
+        catalog.searchAll(content.providers, term) { _, section ->
+            value = (value + section.titles.filter { content.belongs(it) && (it.isIn(term) || it.name.contains(term, true)) })
+                .distinctBy(ProviderTitle::key)
+        }
+        searching = false
+    }
+    val rows = remember(content.rows, language) {
+        val selected = language ?: return@remember content.rows
+        content.rows.mapNotNull { row ->
+            row.copy(titles = row.titles.filter { it.isIn(selected, row.name) }).takeIf { it.titles.isNotEmpty() }
+        }
+    }
+    val more = remember(rows, found) {
+        val shown = rows.flatMapTo(HashSet()) { row -> row.titles.map { it.key } }
+        found.filter { it.key !in shown }
+    }
+    val loading = content.loading || searching
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item(key = "heading") {
             Text(area.label, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.headlineMedium)
         }
+        item(key = "languages") {
+            Box(Modifier.padding(horizontal = 16.dp)) { FilterRow("Language", languages, language) { language = it } }
+        }
         item(key = "continue") { continueWatching() }
-        items(content.rows, key = { "row:${it.id}" }) { section ->
+        val sections = if (more.isEmpty()) rows else rows + ProviderSection("More in $language", more, "language-search")
+        items(sections, key = { "row:${it.id}" }) { section ->
             ProviderBrowseSection(section.name) {
                 LazyRow(Modifier.focusGroup(), contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -163,8 +203,12 @@ internal fun VinodhamBrowseScreen(
                 }
             }
         }
-        if (content.loading) item(key = "loading") {
+        if (loading) item(key = "loading") {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        } else if (language != null && sections.isEmpty()) item(key = "no-language") {
+            Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                Text("No $language ${area.label.lowercase()} found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         } else if (content.rows.isEmpty()) item(key = "empty") {
             Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
