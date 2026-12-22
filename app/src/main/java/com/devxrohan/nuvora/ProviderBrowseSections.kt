@@ -41,6 +41,13 @@ internal fun ProviderBrowseSection(
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             val heading = Modifier.weight(1f)
+            Box(
+                Modifier
+                    .width(3.dp)
+                    .height(18.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(MaterialTheme.colorScheme.primary),
+            )
             Text(title, if (searchResults) heading.searchLabelStamp() else heading, style = MaterialTheme.typography.titleLarge,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (source == "CloudStream") CloudStreamBadge()

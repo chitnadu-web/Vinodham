@@ -1163,6 +1163,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                                             ContentArea.of(it.item.kind, it.item.syncData["providerContentType"]) == area
                                     }.take(30)
                                     VinodhamBrowseScreen(area, providers, providerCatalog, catalog, settings.tmdbKey,
+                                        heroActions = providerHero,
                                         continueWatching = {
                                             if (recent.isNotEmpty()) CatalogContinueWatchingShelf(recent, catalog, ::resumeHistory,
                                                 remove = { history.remove(it.item.url) },
@@ -1244,7 +1245,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                                         }
                                     }
                                 }
-                                Destination.Launcher -> VinodhamLauncher(providers, openLive = { page = Destination.LiveTv }, openMovies = { showSeries = false; page = Destination.Home }, openSeries = { showSeries = true; page = Destination.Home }, openSettings = { page = Destination.Settings })
+                                Destination.Launcher -> VinodhamLauncher(openLive = { page = Destination.LiveTv }, openMovies = { showSeries = false; page = Destination.Home }, openSeries = { showSeries = true; page = Destination.Home }, openSettings = { page = Destination.Settings })
                                 Destination.LiveTv -> routeState.SaveableStateProvider(page.name) {
                                     LiveTvScreen(providers, providerCatalog, ::playChannel)
                                 }
@@ -1418,26 +1419,41 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
 private fun CompactNavigation(destinations: List<Destination>, page: Destination, pick: (Destination) -> Unit) {
     val inset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val shape = RoundedCornerShape(32.dp)
-    Box(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = maxOf(12.dp, inset - 8.dp)),
+    val colors = MaterialTheme.colorScheme
+    Box(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = maxOf(12.dp, inset - 6.dp)),
         contentAlignment = Alignment.Center) {
-        Surface(Modifier.widthIn(max = 420.dp).fillMaxWidth().height(64.dp), shape = shape,
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f)) {
-            Row(Modifier.fillMaxSize()) {
+        Surface(
+            Modifier.widthIn(max = 420.dp).fillMaxWidth().height(64.dp),
+            shape = shape,
+            color = VinodhamColors.SurfaceCard.copy(alpha = 0.94f),
+            border = androidx.compose.foundation.BorderStroke(1.dp, VinodhamColors.Border),
+            shadowElevation = 12.dp,
+        ) {
+            Row(Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 destinations.forEach { destination ->
                     val selected = destination == page
                     var focused by remember { mutableStateOf(false) }
                     val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
                     val cell = RoundedCornerShape(26.dp)
                     val label = appStringResource(destination.label)
-                    val color = MaterialTheme.colorScheme
                     Box(
                         Modifier.weight(1f).fillMaxHeight().clip(cell)
+                            .background(if (selected) colors.primary.copy(alpha = 0.18f) else Color.Transparent)
                             .onFocusChanged { focused = it.isFocused }
-                            .border(2.dp, if (focused && keyboard) color.onSurface else Color.Transparent, cell)
+                            .border(2.dp, if (focused && keyboard) VinodhamColors.AmberSoft else Color.Transparent, cell)
                             .selectable(selected, role = Role.Tab, onClick = { pick(destination) }),
                         contentAlignment = Alignment.Center,
                     ) {
-                        DestinationIcon(destination, label, if (selected) color.primary else color.onSurfaceVariant)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            DestinationIcon(destination, label, if (selected) Color.White else colors.onSurfaceVariant)
+                            if (selected) {
+                                Box(Modifier.size(width = 16.dp, height = 3.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(colors.primary))
+                            }
+                        }
                     }
                 }
             }

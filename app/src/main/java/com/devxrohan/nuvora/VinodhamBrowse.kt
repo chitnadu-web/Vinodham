@@ -1,17 +1,26 @@
 package com.devxrohan.nuvora
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -98,12 +107,9 @@ internal fun rememberContentRows(store: ProviderRepository, catalog: ProviderCat
             plugin.file to repos.flatMap { it.plugins[plugin.metadata.internalName].orEmpty() }.toSet()
         }
     }
-    val context = LocalContext.current
-    remember { HiddenProviders.load(context) }
-    val hidden = HiddenProviders.names
-    val providers = remember(ticked, restored, area, hidden) {
+    val providers = remember(ticked, restored, area) {
         store.registeredProviders(includeStartupCache = true)
-            .filter { it.hasHome && area in ticked[it.file].orEmpty() && it.name !in hidden }
+            .filter { it.hasHome && area in ticked[it.file].orEmpty() }
     }
     var rows by remember(area) { mutableStateOf(emptyList<ProviderSection>()) }
     var loading by remember(area) { mutableStateOf(true) }
@@ -152,9 +158,11 @@ internal fun VinodhamBrowseScreen(
     catalog: ProviderCatalog,
     artwork: TmdbService,
     tmdbKey: String,
+    heroActions: HeroActions<ProviderTitle>? = null,
     continueWatching: @Composable () -> Unit,
     open: (ProviderTitle) -> Unit,
 ) {
+    val remote = usesTelevisionLayout()
     var retry by rememberSaveable { mutableIntStateOf(0) }
     val content = rememberContentRows(store, catalog, area, retry)
     var picked by rememberSaveable(area) { mutableStateOf<String?>(null) }
@@ -193,42 +201,216 @@ internal fun VinodhamBrowseScreen(
         found.filter { it.key !in shown }
     }
     val loading = content.loading || searching
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item(key = "heading") {
-            Text(area.label, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.headlineMedium)
+    val heading = wanted.singleOrNull()?.let { "More in $it" } ?: "More"
+    val sections = remember(rows, more, heading) {
+        if (more.isEmpty()) rows else rows + ProviderSection(heading, more, "language-search")
+    }
+    val heroTitles = remember(sections) {
+        sections.flatMap { it.titles }.distinctBy(ProviderTitle::key).take(6)
+    }
+    val showHero = heroActions != null && heroTitles.isNotEmpty()
+
+    LazyColumn(
+        Modifier.fillMaxSize().background(VinodhamColors.Background),
+        contentPadding = PaddingValues(bottom = if (remote) 28.dp else 96.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        if (showHero && heroActions != null) {
+            item(key = "hero") {
+                ProviderHero(heroTitles, artwork, catalog, remote, heroActions)
+            }
+        } else {
+            item(key = "heading") {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(listOf(Color(0x28E50914), Color.Transparent)),
+                        )
+                        .padding(start = 16.dp, end = 16.dp, top = if (remote) 16.dp else 20.dp, bottom = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        area.label.uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.6.sp,
+                        color = VinodhamColors.AmberSoft,
+                    )
+                    Text(
+                        area.label,
+                        style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = VinodhamColors.TextPrimary,
+                    )
+                }
+            }
         }
+
+        if (showHero) {
+            item(key = "section-bar") {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = VinodhamColors.Crimson.copy(alpha = 0.22f),
+                        border = BorderStroke(1.dp, VinodhamColors.Crimson.copy(alpha = 0.5f)),
+                    ) {
+                        Text(
+                            area.label.uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.2.sp,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        )
+                    }
+                    if (only.isNotEmpty()) {
+                        Text(
+                            only.joinToString(" · "),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = VinodhamColors.AmberSoft,
+                        )
+                    }
+                }
+            }
+        }
+
         if (only.size != 1) item(key = "languages") {
             Box(Modifier.padding(horizontal = 16.dp)) { FilterRow("Language", languages, language) { picked = it } }
         }
+
         item(key = "continue") { continueWatching() }
-        val heading = wanted.singleOrNull()?.let { "More in $it" } ?: "More"
-        val sections = if (more.isEmpty()) rows else rows + ProviderSection(heading, more, "language-search")
+
         items(sections, key = { "row:${it.id}" }) { section ->
             ProviderBrowseSection(section.name) {
-                LazyRow(Modifier.focusGroup(), contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                LazyRow(
+                    Modifier.focusGroup(),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
                     items(section.titles, key = ProviderTitle::key) { title ->
                         ProviderPoster(title, artwork, catalog, catalogCard = true, tmdbKey = tmdbKey) { open(title) }
                     }
                 }
             }
         }
-        if (loading) item(key = "loading") {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-        } else if (wanted.isNotEmpty() && content.rows.isNotEmpty() && sections.isEmpty()) item(key = "no-language") {
-            Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                Text("No ${wanted.joinToString(" or ")} ${area.label.lowercase()} found.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+        if (loading && sections.isEmpty()) {
+            items(2, key = { "skeleton-$it" }) {
+                BrowseRowSkeleton(remote)
             }
-        } else if (content.rows.isEmpty()) item(key = "empty") {
-            Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(VinodhamAccess.contentStatus.ifBlank {
-                    if (content.hasSources) "Nothing found. Check your connection and try again."
-                    else "No ${area.label.lowercase()} are available for your PIN yet."
-                }, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Button({ retry++ }) { Text("Retry") }
+        } else if (loading) {
+            item(key = "loading") {
+                Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(
+                        Modifier.size(28.dp),
+                        color = VinodhamColors.Amber,
+                        strokeWidth = 2.5.dp,
+                    )
+                }
+            }
+        } else if (wanted.isNotEmpty() && content.rows.isNotEmpty() && sections.isEmpty()) {
+            item(key = "no-language") {
+                BrowseEmptyState(
+                    title = "No ${wanted.joinToString(" or ")} ${area.label.lowercase()}",
+                    subtitle = "Try picking another language filter above.",
+                )
+            }
+        } else if (content.rows.isEmpty()) {
+            item(key = "empty") {
+                BrowseEmptyState(
+                    title = if (content.hasSources) "Couldn't load ${area.label.lowercase()}" else "Nothing here yet",
+                    subtitle = VinodhamAccess.contentStatus.ifBlank {
+                        if (content.hasSources) "Check your internet connection and try again."
+                        else "No ${area.label.lowercase()} are assigned to your PIN yet."
+                    },
+                    retry = { retry++ },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BrowseRowSkeleton(remote: Boolean) {
+    val width = if (remote) televisionBrowseMetrics().posterWidth else 138.dp
+    val height = width * 1.48f
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(
+            Modifier
+                .padding(horizontal = 16.dp)
+                .size(width = 140.dp, height = 18.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(VinodhamColors.SurfaceElevated),
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            userScrollEnabled = false,
+        ) {
+            items(6) {
+                Box(
+                    Modifier
+                        .size(width, height)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(VinodhamColors.SurfaceElevated, VinodhamColors.SurfaceCard),
+                            ),
+                        ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BrowseEmptyState(title: String, subtitle: String, retry: (() -> Unit)? = null) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = VinodhamColors.SurfaceCard,
+        border = BorderStroke(1.dp, VinodhamColors.Border),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Column(
+            Modifier.padding(28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(52.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(VinodhamColors.Crimson.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_launcher_movies),
+                    contentDescription = null,
+                    tint = VinodhamColors.AmberSoft,
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = VinodhamColors.TextPrimary)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = VinodhamColors.TextMuted,
+                textAlign = TextAlign.Center,
+            )
+            if (retry != null) {
+                Spacer(Modifier.height(4.dp))
+                Button(
+                    onClick = retry,
+                    colors = ButtonDefaults.buttonColors(containerColor = VinodhamColors.Crimson, contentColor = Color.White),
+                    shape = RoundedCornerShape(50),
+                ) {
+                    Text("Retry", fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }

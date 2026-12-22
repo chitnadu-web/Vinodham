@@ -3,6 +3,7 @@ package com.devxrohan.nuvora
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -20,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 
 private const val WordmarkAspectRatio = 600f / 180f
@@ -101,14 +103,25 @@ internal fun CatalogToolbar(solid: Boolean, scrollShade: Float = 0f, title: Stri
 
 @Composable
 internal fun NuvoraWordmark(height: Dp, modifier: Modifier = Modifier) {
-    Text(
-        "VINODHAM",
-        color = Color(0xFFE5B96B),
-        fontWeight = FontWeight.Black,
-        maxLines = 1,
-        style = MaterialTheme.typography.titleMedium,
-        modifier = modifier.height(height).wrapContentHeight(Alignment.CenterVertically),
-    )
+    Row(
+        modifier = modifier.height(height),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            "VINODHAM",
+            color = VinodhamColors.TextPrimary,
+            fontWeight = FontWeight.Black,
+            letterSpacing = 2.2.sp,
+            maxLines = 1,
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Box(
+            Modifier
+                .size(6.dp)
+                .background(VinodhamColors.Crimson, CircleShape),
+        )
+    }
 }
 
 @Composable

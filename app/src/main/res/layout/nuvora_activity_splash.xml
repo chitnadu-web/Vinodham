@@ -6,32 +6,62 @@
     android:layout_height="match_parent"
     android:background="@color/nuvora_splash_background">
 
-    <TextView
-        android:id="@+id/splash_wordmark_row"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="VINODHAM"
-        android:textColor="@color/nuvora_wordmark_red"
-        android:textSize="40sp"
-        android:textStyle="bold"
-        android:letterSpacing="0.08"
+    <View
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:background="@drawable/vinodham_splash_glow"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
 
+    <LinearLayout
+        android:id="@+id/splash_wordmark_row"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
+
+        <ImageView
+            android:layout_width="96dp"
+            android:layout_height="96dp"
+            android:layout_marginBottom="18dp"
+            android:contentDescription="@null"
+            android:src="@drawable/vinodham_mark" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-black"
+            android:letterSpacing="0.16"
+            android:text="VINODHAM"
+            android:textColor="@color/nuvora_wordmark_cream"
+            android:textSize="32sp"
+            android:textStyle="bold" />
+
+        <View
+            android:layout_width="56dp"
+            android:layout_height="3dp"
+            android:layout_marginTop="10dp"
+            android:background="@color/nuvora_wordmark_red" />
+    </LinearLayout>
+
     <com.google.android.material.progressindicator.CircularProgressIndicator
         android:id="@+id/splash_spinner"
-        android:layout_width="36dp"
-        android:layout_height="36dp"
-        android:layout_marginTop="24dp"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:layout_marginTop="28dp"
         android:alpha="0"
         android:indeterminate="true"
-        app:indicatorColor="@color/nuvora_wordmark_red"
+        app:indicatorColor="@color/vinodham_amber"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/splash_wordmark_row"
-        app:trackThickness="2dp"
-        app:trackColor="#202024" />
+        app:trackColor="#262634"
+        app:trackThickness="2.5dp" />
 
 </androidx.constraintlayout.widget.ConstraintLayout>

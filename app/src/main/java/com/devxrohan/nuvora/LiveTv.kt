@@ -3,7 +3,12 @@ package com.devxrohan.nuvora
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -11,6 +16,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -18,12 +24,21 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -271,9 +286,50 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Live TV", style = MaterialTheme.typography.headlineMedium)
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(VinodhamColors.Background)
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(top = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        "Live TV",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = VinodhamColors.TextPrimary,
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = VinodhamColors.Crimson.copy(alpha = 0.22f),
+                        border = BorderStroke(1.dp, VinodhamColors.Crimson.copy(alpha = 0.55f)),
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Box(Modifier.size(6.dp).background(VinodhamColors.CrimsonBright, CircleShape))
+                            Text(
+                                "${visible.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                            )
+                        }
+                    }
+                }
+            }
             Box(Modifier.weight(1f)) {
                 CatalogSearchBox(
                     query = search, label = "Search channels", requester = searchFocus, autoFocus = false,
@@ -285,25 +341,80 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
         FilterRow("Category", categories, category) { category = it }
         if (failed.isNotEmpty()) {
             val reasons = failed.map { it.substringAfterLast(" (").removeSuffix(")") }.distinct().joinToString()
-            Text("${failed.size} channel list(s) could not be loaded ($reasons)", color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall)
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+            ) {
+                Text(
+                    "${failed.size} channel list(s) could not be loaded ($reasons)",
+                    color = Color(0xFFFF8A8A),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
         }
         if (visible.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(when {
-                    searching -> "Searching…"
-                    cloud.loading || sports.loading -> "Loading channels…"
-                    channels.isEmpty() && failed.isNotEmpty() -> "Could not load the channels. Check your connection and try again."
-                    channels.isEmpty() -> "No live channels are available for your PIN yet."
-                    search.isNotBlank() -> "No channels match \"${search.trim()}\"."
-                    category == SPORTS -> "No sports channels yet. Tick Sports for a plugin in the dashboard."
-                    else -> "No channels match this filter."
-                }, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = VinodhamColors.SurfaceCard,
+                    border = BorderStroke(1.dp, VinodhamColors.Border),
+                    modifier = Modifier.widthIn(max = 420.dp).padding(16.dp),
+                ) {
+                    Column(
+                        Modifier.padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (searching || cloud.loading || sports.loading) {
+                            CircularProgressIndicator(
+                                Modifier.size(28.dp),
+                                color = VinodhamColors.Amber,
+                                strokeWidth = 2.5.dp,
+                            )
+                        } else {
+                            Box(
+                                Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(VinodhamColors.Crimson.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    painterResource(R.drawable.ic_launcher_live),
+                                    contentDescription = null,
+                                    tint = VinodhamColors.AmberSoft,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            when {
+                                searching -> "Searching channels…"
+                                cloud.loading || sports.loading -> "Loading channels…"
+                                channels.isEmpty() && failed.isNotEmpty() -> "Could not load the channels. Check your connection and try again."
+                                channels.isEmpty() -> "No live channels are available for your PIN yet."
+                                search.isNotBlank() -> "No channels match \"${search.trim()}\"."
+                                category == SPORTS -> "No sports channels yet."
+                                else -> "No channels match this filter."
+                            },
+                            color = VinodhamColors.TextMuted,
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
             }
         } else {
-            LazyVerticalGrid(GridCells.Adaptive(190.dp), Modifier.fillMaxSize(), state = grid,
-                contentPadding = PaddingValues(vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            LazyVerticalGrid(
+                GridCells.Adaptive(if (usesTelevisionLayout()) 220.dp else 172.dp),
+                Modifier.fillMaxSize(),
+                state = grid,
+                contentPadding = PaddingValues(top = 6.dp, bottom = if (usesTelevisionLayout()) 24.dp else 96.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 items(visible, key = { it.key }) { channel ->
                     ChannelCard(channel) { onPlay(channel) }
                 }
@@ -314,31 +425,141 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
 
 @Composable
 internal fun FilterRow(label: String, options: List<String>, selected: String?, onSelect: (String?) -> Unit) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        item { Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 4.dp)) }
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         item {
-            FilterChip(selected == null, { onSelect(null) }, { Text("All") }, Modifier.tvFocusHighlight(RoundedCornerShape(8.dp)))
+            Text(
+                label.uppercase(),
+                color = VinodhamColors.TextMuted,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp,
+                modifier = Modifier.padding(end = 4.dp),
+            )
+        }
+        item {
+            VinodhamFilterPill("All", selected == null) { onSelect(null) }
         }
         items(options) { option ->
-            FilterChip(selected == option, { onSelect(option) }, { Text(option) }, Modifier.tvFocusHighlight(RoundedCornerShape(8.dp)))
+            VinodhamFilterPill(option, selected == option) { onSelect(option) }
         }
     }
 }
 
 @Composable
+private fun VinodhamFilterPill(text: String, selected: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(50)
+    Surface(
+        onClick = onClick,
+        shape = shape,
+        color = if (selected) VinodhamColors.Crimson else VinodhamColors.SurfaceElevated,
+        contentColor = if (selected) Color.White else VinodhamColors.TextPrimary,
+        border = BorderStroke(
+            1.dp,
+            if (selected) VinodhamColors.CrimsonBright else VinodhamColors.Border,
+        ),
+        modifier = Modifier.tvFocusHighlight(shape),
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 15.dp, vertical = 8.dp),
+        )
+    }
+}
+
+@Composable
 internal fun ChannelCard(channel: LiveChannel, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(14.dp)
+    val remote = usesTelevisionLayout()
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (remote && focused) 1.035f else 1f,
+        animationSpec = tween(140),
+        label = "channelScale",
+    )
+    val shape = RoundedCornerShape(16.dp)
     val logo by produceState<Bitmap?>(null, channel.logo) { value = LiveTv.logo(channel.logo, channel.headers) }
-    Surface(onClick = onClick, shape = shape, color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = modifier.fillMaxWidth().tvFocusHighlight(shape)) {
-        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
-                logo?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+    val accent = if (channel.sports) VinodhamColors.Amber else VinodhamColors.CrimsonBright
+    val monogram = remember(channel.name) {
+        channel.name.split(" ").filter { it.isNotBlank() }.take(2).joinToString("") { it.first().uppercase() }.ifBlank { "TV" }
+    }
+
+    Surface(
+        onClick = onClick,
+        shape = shape,
+        color = if (focused) VinodhamColors.SurfaceElevated else VinodhamColors.SurfaceCard,
+        border = BorderStroke(
+            width = if (remote && focused) 2.dp else 1.dp,
+            color = if (remote && focused) VinodhamColors.AmberSoft else VinodhamColors.Border,
+        ),
+        shadowElevation = if (focused) 12.dp else 2.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
             }
-            Column(Modifier.weight(1f)) {
-                Text(channel.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                Text(channel.category, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            .onFocusChanged { focused = it.isFocused },
+    ) {
+        Row(
+            Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(54.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(VinodhamColors.SurfaceElevated, VinodhamColors.SurfaceLow),
+                        ),
+                    )
+                    .border(1.dp, VinodhamColors.Border, RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                val bitmap = logo
+                if (bitmap != null) {
+                    Image(
+                        bitmap.asImageBitmap(),
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize().padding(4.dp),
+                        contentScale = ContentScale.Fit,
+                    )
+                } else {
+                    Text(
+                        monogram,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = accent,
+                    )
+                }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    channel.name,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = VinodhamColors.TextPrimary,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Box(Modifier.size(6.dp).background(accent, CircleShape))
+                    Text(
+                        if (channel.sports) "Sports · ${channel.category}" else channel.category,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = if (channel.sports) VinodhamColors.AmberSoft else VinodhamColors.TextMuted,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
             }
         }
     }
