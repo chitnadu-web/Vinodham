@@ -40,6 +40,8 @@ object VinodhamAccess {
         private set
     var signedIn by mutableStateOf(false)
         private set
+    /** Progress or failure of installing the assigned repositories; blank when there is nothing to report. */
+    var contentStatus by mutableStateOf("")
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     fun savedPin(context: Context): String? = prefs(context).getString("pin", null)?.takeIf { it.length == 6 }

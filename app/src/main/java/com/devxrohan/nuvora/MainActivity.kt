@@ -306,7 +306,7 @@ internal enum class Destination(val label: Int, val icon: Int? = null) {
     Nuvio(R.string.nuvora_nuvio_plugins),
     Accounts(R.string.nuvora_accounts),
     Player(R.string.nuvora_player),
-    Launcher(R.string.nuvora_home),
+    Launcher(R.string.nuvora_home, R.drawable.ic_nav_home),
     LiveTv(R.string.nuvora_home),
 }
 
@@ -355,6 +355,21 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
     val providerCatalog = remember(providers) { providers.catalog() }
     val providerRecovery = rememberStartupRecovery(providers, StartupJob.Providers, enabled = selected != null) {
         providers.restore()
+    }
+    val assignedRepositories = VinodhamAccess.catalog.repos.map { it.url }
+    val signedIn = VinodhamAccess.signedIn
+    LaunchedEffect(providers, assignedRepositories, signedIn) {
+        // Signed out means the catalog is empty only until the next PIN, so keep what is installed.
+        if (!signedIn) return@LaunchedEffect
+        VinodhamAccess.contentStatus = if (assignedRepositories.isEmpty()) "" else "Setting up your movies and series…"
+        try {
+            val failures = providers.syncAssignedRepositories(assignedRepositories)
+            VinodhamAccess.contentStatus = if (failures.isEmpty()) "" else "Some sources could not be installed: ${failures.first()}"
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            VinodhamAccess.contentStatus = "Could not set up movies and series: ${failure.message}"
+        }
     }
     val downloadRecovery = rememberStartupRecovery(downloads, StartupJob.Downloads) {
         downloads.recover()
@@ -1000,9 +1015,8 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
     val catalogPreview = BuildConfig.CATALOG_PREVIEW
     val previewEnabled = catalogPreview.isNotEmpty()
     val navigationPage = if (previewEnabled && page == Destination.Explore) Destination.Home else page
-    val primary = Destination.entries.filterNot {
-        it in subpages || it == Destination.Launcher || it == Destination.LiveTv || television && it == Destination.Downloads || previewEnabled && it == Destination.Explore
-    }
+    val primary = listOf(Destination.Launcher, Destination.Search, Destination.Settings)
+    val fullScreen = page == Destination.Launcher || page == Destination.LiveTv
     var searchFromHome by rememberSaveable { mutableStateOf(false) }
     var searchFocusRequest by remember { mutableIntStateOf(0) }
     var focusHomeSearchButton by remember { mutableStateOf(false) }
@@ -1057,12 +1071,16 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
             contentWindowInsets = ScaffoldDefaults.contentWindowInsets.exclude(WindowInsets.statusBars),
             snackbarHost = { AppNoticeOverlay(notices, wide) },
             bottomBar = {
-                if (!wide) CompactNavigation(primary, navigationPage, pick)
+                if (!wide && !fullScreen) CompactNavigation(primary, navigationPage, pick)
             },
         ) { insets ->
             Row(Modifier.fillMaxSize().padding(insets)) {
-                if (wide) {
-                    val railSelection = if (subpage) Destination.Settings else navigationPage
+                if (wide && !fullScreen) {
+                    val railSelection = when {
+                        subpage -> Destination.Settings
+                        navigationPage == Destination.Home -> Destination.Launcher
+                        else -> navigationPage
+                    }
                     if (television) {
                         AppSidebar(primary, railSelection, railFocus, enterContent = {
                             val bannerPage = page == Destination.Home || page == Destination.Explore
@@ -1083,7 +1101,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                     Modifier.focusRequester(contentFocus)
                         .focusProperties {
                             onExit = {
-                                if (requestedFocusDirection == FocusDirection.Left && railFocus.requestFocus()) {
+                                if (requestedFocusDirection == FocusDirection.Left && !fullScreen && railFocus.requestFocus()) {
                                     cancelFocusChange()
                                 }
                             }
@@ -1097,7 +1115,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                     val route = if (page == Destination.Search && searchFromHome) "provider-search" else page.name
                     val ownHeader = page in setOf(Destination.Home, Destination.Explore)
                     val showTitle = page !in setOf(Destination.Home, Destination.Explore, Destination.Search,
-                        Destination.CloudStream, Destination.Stremio, Destination.Nuvio)
+                        Destination.CloudStream, Destination.Stremio, Destination.Nuvio, Destination.Launcher, Destination.LiveTv)
                     val inset = if (!ownHeader && !showTitle) Modifier.statusBarsPadding() else Modifier
                     val continueWatching: (@Composable () -> Unit)? =
                         if (pickerPreview && page == Destination.Explore && settings.recordHistory && watching.isNotEmpty()) {
@@ -1156,8 +1174,8 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                                         preferredLanguages = settings.providerLanguages,
                                         preferredMediaFilters = settings.setupMediaFilters,
                                         onWatchInfo = { openSaved(it.parentItem()) },
-                                        openProviders = { pick(Destination.CloudStream) },
-                                        openDownloads = { pick(Destination.Downloads) },
+                                        openProviders = {},
+                                        openDownloads = {},
                                         addons = addons.takeIf { installedAddons.any { it.enabled } },
                                         nuvioKey = settings.nuvioTmdbKey.takeIf { key ->
                                             hasTmdbCatalog(key) && nuvioRepos.any { repo -> repo.scrapers.any { it.android && it.enabled } }
@@ -1204,9 +1222,11 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                                     }
                                 }
                                 Destination.Launcher -> VinodhamLauncher(openLive = { page = Destination.LiveTv }, openMovies = { page = Destination.Home }, openSeries = { page = Destination.Home }, openSettings = { page = Destination.Settings })
-                                Destination.LiveTv -> LiveTvScreen { channel ->
-                                    val item = MediaItem(channel.name, channel.url, channel.logo, kind = MediaKind.livestream, provider = channel.source, headers = channel.headers)
-                                    launchPlayback(PlaybackLaunch(item, StreamResult(channel.url, channel.source, channel.source, headers = channel.headers), skipFindingScreen = true))
+                                Destination.LiveTv -> routeState.SaveableStateProvider(page.name) {
+                                    LiveTvScreen { channel ->
+                                        val item = MediaItem(channel.name, channel.url, channel.logo, kind = MediaKind.livestream, provider = channel.source, headers = channel.headers)
+                                        launchPlayback(PlaybackLaunch(item, StreamResult(channel.url, channel.source, channel.source, headers = channel.headers), skipFindingScreen = true))
+                                    }
                                 }
                                 Destination.Downloads -> routeState.SaveableStateProvider(page.name) {
                                     DownloadsPanel(downloads, catalog) { item, stream -> launchPlayback(PlaybackLaunch(item, stream, skipFindingScreen = true)) }

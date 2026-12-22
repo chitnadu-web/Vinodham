@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
@@ -24,6 +25,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -35,12 +38,15 @@ internal data class LiveChannel(
     val source: String,
     val url: String,
     val headers: Map<String, String>,
-)
+) {
+    val key get() = "$category|$source|$url"
+}
 
 internal data class LiveLoad(val channels: List<LiveChannel>, val failedPlaylists: List<String>)
 
 internal object LiveTv {
     private const val MAX_PLAYLIST_BYTES = 24 * 1024 * 1024
+        private const val CACHE_MS = 10 * 60 * 1000L
 
     /** Parses an M3U playlist. Category and language come from the admin's tags on the playlist, never from the file. */
     fun parse(text: String, playlist: VinodhamAccess.Playlist): List<LiveChannel> {
@@ -88,7 +94,7 @@ internal object LiveTv {
         }
         try {
             if (connection.responseCode !in 200..299) error("HTTP ${connection.responseCode}")
-            val bytes = connection.inputStream.use { it.readNBytes(MAX_PLAYLIST_BYTES + 1) }
+            val bytes = connection.inputStream.use { readUpTo(it, MAX_PLAYLIST_BYTES + 1) }
             if (bytes.size > MAX_PLAYLIST_BYTES) error("Playlist too large")
             String(bytes, Charsets.UTF_8)
         } finally {
@@ -96,15 +102,38 @@ internal object LiveTv {
         }
     }
 
+    // InputStream.readNBytes needs Android 13; this app runs on Android 8 and later.
+    private fun readUpTo(input: InputStream, limit: Int): ByteArray {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        while (output.size() < limit) {
+            val count = input.read(buffer, 0, minOf(buffer.size, limit - output.size()))
+            if (count < 0) break
+            output.write(buffer, 0, count)
+        }
+        return output.toByteArray()
+    }
+
+    private var cached: Triple<List<VinodhamAccess.Playlist>, Long, LiveLoad>? = null
+
+    fun cachedLoad(playlists: List<VinodhamAccess.Playlist>): LiveLoad? =
+        cached?.takeIf { it.first == playlists && System.currentTimeMillis() - it.second < CACHE_MS }?.third
+
     /** Loads every playlist the signed-in PIN may use and merges them into one list. A failed playlist doesn't stop the others. */
-    suspend fun load(playlists: List<VinodhamAccess.Playlist>): LiveLoad = coroutineScope {
+    suspend fun load(playlists: List<VinodhamAccess.Playlist>): LiveLoad = cachedLoad(playlists) ?: coroutineScope {
         val results = playlists.map { playlist ->
-            async { playlist to runCatching { parse(download(playlist.url), playlist) } }
+            async(Dispatchers.Default) { playlist to runCatching { parse(download(playlist.url), playlist) } }
         }.awaitAll()
-        LiveLoad(
-            results.flatMap { it.second.getOrDefault(emptyList()) }.distinctBy { listOf(it.category, it.name.lowercase(), it.url) },
-            results.filter { it.second.isFailure }.map { it.first.name },
-        )
+        val load = withContext(Dispatchers.Default) {
+            LiveLoad(
+                // Also the grid's item key, which must be unique.
+                results.flatMap { it.second.getOrDefault(emptyList()) }.distinctBy { it.key },
+                results.filter { it.second.isFailure }
+                    .map { "${it.first.name} (${it.second.exceptionOrNull()?.message ?: "error"})" },
+            )
+        }
+        if (load.failedPlaylists.isEmpty()) cached = Triple(playlists, System.currentTimeMillis(), load)
+        load
     }
 
     private val logos = object : LruCache<String, Bitmap>(80) {}
@@ -119,7 +148,7 @@ internal object LiveTv {
                     readTimeout = 8000
                 }
                 try {
-                    val bytes = connection.inputStream.use { it.readNBytes(2 * 1024 * 1024) }
+                    val bytes = connection.inputStream.use { readUpTo(it, 2 * 1024 * 1024) }
                     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
                     val options = BitmapFactory.Options().apply { inSampleSize = (bounds.outWidth / 256).coerceAtLeast(1) }
@@ -135,9 +164,9 @@ internal object LiveTv {
 @Composable
 internal fun LiveTvScreen(onPlay: (LiveChannel) -> Unit) {
     val playlists = VinodhamAccess.catalog.playlists
-    var load by remember { mutableStateOf<LiveLoad?>(null) }
-    var category by remember { mutableStateOf<String?>(null) }
-    var language by remember { mutableStateOf<String?>(null) }
+    var load by remember { mutableStateOf(LiveTv.cachedLoad(playlists)) }
+    var category by rememberSaveable { mutableStateOf<String?>(null) }
+    var language by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(playlists) { load = LiveTv.load(playlists) }
 
     val data = load
@@ -160,14 +189,18 @@ internal fun LiveTvScreen(onPlay: (LiveChannel) -> Unit) {
         }
         if (visible.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(if (data.channels.isEmpty()) "No channels are assigned to your PIN yet." else "No channels match this filter.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(when {
+                    playlists.isEmpty() -> "No playlists are assigned to your PIN yet."
+                    data.channels.isEmpty() && data.failedPlaylists.isNotEmpty() -> "Could not load the playlist. Check your connection and try again."
+                    data.channels.isEmpty() -> "The assigned playlists have no channels."
+                    else -> "No channels match this filter."
+                }, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
             LazyVerticalGrid(GridCells.Adaptive(190.dp), Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(visible, key = { it.category + "|" + it.source + "|" + it.url }) { channel ->
+                items(visible, key = { it.key }) { channel ->
                     ChannelCard(channel) { onPlay(channel) }
                 }
             }

@@ -103,13 +103,6 @@ internal fun SettingsScreen(
             if (page == SettingsPage.General) {
                 item {
                     SettingsGroup(appStringResource(R.string.nuvora_general)) {
-                        SettingsTile(appStringResource(R.string.nuvora_language),
-                            languages.firstOrNull { it.first == selectedLanguage }?.second ?: system) { sheet = "language" }
-                        HorizontalDivider()
-                        SettingsTile(appStringResource(R.string.nuvora_defaulthomescreen), appStringResource(settings.startScreen.label)) {
-                            sheet = "startScreen"
-                        }
-                        HorizontalDivider()
                         SettingsSwitchRow(appStringResource(R.string.nuvora_recordwatchhistory), settings.recordHistory, repository::setRecordHistory)
                         HorizontalDivider()
                         SettingsTile(appStringResource(R.string.ui_app_layout), appStringResource(settings.browseLayout.labelResource)) { sheet = "browseLayout" }
@@ -138,21 +131,14 @@ internal fun SettingsScreen(
                     }
                 }
                 item {
-                    SettingsGroup(appStringResource(R.string.nuvora_extensions)) {
-                        SettingsTile(appStringResource(R.string.nuvora_cloudstream_extensions),
-                            appStringResource(R.string.app_text_manage_cloudstream_repositories_and_plugins), openCloudStream)
-                        HorizontalDivider()
-                        SettingsTile(appStringResource(R.string.nuvora_nuvio_plugins), appStringResource(R.string.app_text_manage_nuvio_scrapers), openNuvio)
-                        HorizontalDivider()
-                        SettingsTile(appStringResource(R.string.nuvora_stremio_addons),
-                            appStringResource(R.string.app_text_manage_and_browse_installed_add_ons), openStremio)
-                    }
-                }
-                item {
                     SettingsGroup(appStringResource(R.string.nuvora_player)) {
                         SettingsTile(appStringResource(R.string.nuvora_player), appStringResource(R.string.app_text_gestures_decoding_quality), openPlayer)
                         HorizontalDivider()
-                        SettingsTile(appStringResource(R.string.app_text_accounts_network_downloads), appStringResource(R.string.app_text_subtitles_tracking_network_downloads), openAccounts)
+                        SettingsSwitchRow(appStringResource(R.string.ui_automatic_plugin_updates), settings.autoUpdateExtensions, repository::setAutoUpdateExtensions)
+                        HorizontalDivider()
+                        SettingsTile(appStringResource(R.string.ui_dns_pref), if (settings.dns.enabled) settings.dns.provider.label else "Use Android DNS") {
+                            sheet = "dns"
+                        }
                     }
                 }
             }
@@ -195,8 +181,6 @@ internal fun SettingsScreen(
                     val externalPlayer = ExternalPlayer.fromId(settings.preferredPlayerId)
                     val playerLabel = externalPlayer?.label ?: settings.preferredPlayerId ?: "Built-in player (VLC)"
                     SettingsTile(appStringResource(R.string.app_text_default_player), playerLabel) { sheet = "defaultPlayer" }
-                    HorizontalDivider()
-                    SettingsTile(appStringResource(R.string.ui_open_local_video), appStringResource(R.string.app_text_play_a_file_saved_on_this_device), openVideo)
                     HorizontalDivider()
                     if (!remote) {
                         SettingsTile(appStringResource(R.string.app_text_left_gesture), settings.leftGesture.displayLabel()) { sheet = "leftGesture" }

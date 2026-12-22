@@ -19,6 +19,8 @@ internal fun VinodhamLauncher(openLive: () -> Unit, openMovies: () -> Unit, open
     val context = LocalContext.current
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    // Picks up playlists and repositories the admin changed since sign-in.
+    LaunchedEffect(Unit) { VinodhamAccess.refresh(context) }
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Vinodham", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.weight(1f))

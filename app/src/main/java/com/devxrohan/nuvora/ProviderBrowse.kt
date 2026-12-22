@@ -336,16 +336,10 @@ internal fun ProviderBrowseScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(if (installed.isEmpty()) "No providers installed" else "No providers available for this screen",
+                Text(VinodhamAccess.contentStatus.ifBlank { "No movies or series are assigned to your PIN yet." },
                     style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
-                OutlinedButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = openProviders) {
-                    Text(appStringResource(R.string.app_text_manage_extensions))
-                }
                 if (!search && BuildConfig.CATALOG_PREVIEW == "shelf" && previewPicker != null) {
                     PreviewCatalogChips(pick = previewPicker)
-                }
-                if (!search && !remote) OutlinedButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = openDownloads) {
-                    Text(appStringResource(R.string.ui_go_to_downloads))
                 }
             }
         }
@@ -415,9 +409,6 @@ internal fun ProviderBrowseScreen(
                     if (!search && activeRevision == null && active != null) browseScope.launch { store.retryProvider(active); retry++ }
                     else retry++
                 }, context = if (search) null else active?.name)
-                        if (!search && !remote) OutlinedButton(onClick = openDownloads, modifier = Modifier.padding(horizontal = 16.dp)) {
-                            Text(appStringResource(R.string.ui_go_to_downloads))
-                        }
                     } else if (noProviders) item {
                         emptyProviders()
                     } else if (!loading && rows.isEmpty() && extraRows.isEmpty() && (!search || term.length > 1)) item {

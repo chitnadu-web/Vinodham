@@ -183,6 +183,7 @@ internal class ProviderRepository(private val context: Context, private val engi
     private var restored = false
 
     private val removedRepositoriesKey = "removed_repository_urls"
+    private val assignedRepositoriesKey = "vinodham_assigned_repositories"
 
     suspend fun importMegaRepositories(): Int {
         restore()
@@ -244,6 +245,46 @@ internal class ProviderRepository(private val context: Context, private val engi
             }
             repository
         }
+    }
+
+    /**
+     * Makes the installed CloudStream repositories match what the PIN is assigned: installs every plugin of each
+     * assigned repository and removes repositories that an earlier assignment installed. Returns what failed.
+     */
+    suspend fun syncAssignedRepositories(addresses: List<String>): List<String> {
+        restore()
+        val managed = JSONObject(prefs.getString(assignedRepositoriesKey, null) ?: "{}")
+        fun saveManaged() = prefs.edit().putString(assignedRepositoriesKey, managed.toString()).apply()
+        for (address in managed.keys().asSequence().toList().filterNot { it in addresses }) {
+            val resolved = managed.getString(address)
+            savedRepositories.value.firstOrNull { it.url == resolved }?.let { removeRepository(it) }
+            managed.remove(address)
+            saveManaged()
+        }
+        val failures = mutableListOf<String>()
+        for (address in addresses) {
+            try {
+                val url = addRepository(address).url
+                managed.put(address, url)
+                saveManaged()
+                refreshRepository(url)
+                for (entry in savedRepositories.value.firstOrNull { it.url == url }?.entries.orEmpty()) {
+                    if (savedPlugins.value.any { it.metadata.identity == entry.identity }) continue
+                    try {
+                        install(entry)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        failures += "${entry.name}: ${failure.message ?: "Couldn't install"}"
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                failures += failure.message ?: "Couldn't add a repository"
+            }
+        }
+        return failures
     }
 
     suspend fun refreshRepository(address: String, revalidate: Boolean = false): String? {
