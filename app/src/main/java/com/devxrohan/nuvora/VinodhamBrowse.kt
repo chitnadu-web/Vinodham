@@ -19,7 +19,7 @@ import kotlinx.coroutines.sync.withPermit
 import java.io.File
 
 internal enum class ContentArea(val label: String) {
-    Movies("Movies"), Series("Series"), Live("Live TV");
+    Movies("Movies"), Series("Series"), Live("Live TV"), Sports("Sports");
 
     companion object {
         fun of(kind: MediaKind, type: String?): ContentArea = when {
@@ -48,6 +48,11 @@ private fun ProviderTitle.areaWithin(allowed: Set<ContentArea>): ContentArea? {
     return allowed.firstOrNull()?.takeIf { provider.areas().none { it in allowed } }
 }
 
+// Sports is never detected, only ticked by the admin. A plugin that declares live channels keeps its films out of it.
+private fun ProviderTitle.listedIn(area: ContentArea, allowed: Set<ContentArea>): Boolean =
+    if (area != ContentArea.Sports) areaWithin(allowed - ContentArea.Sports) == area
+    else area in allowed && (area() == ContentArea.Live || ContentArea.Live !in provider.areas())
+
 internal data class ContentRows(
     val rows: List<ProviderSection>,
     val loading: Boolean,
@@ -67,7 +72,7 @@ private fun mergeRows(
 ): List<ProviderSection> {
     val merged = LinkedHashMap<String, Pair<String, MutableList<ProviderTitle>>>()
     for (provider in providers) for (section in results[provider.key].orEmpty()) {
-        val titles = section.titles.filter { it.areaWithin(ticked[provider.file].orEmpty()) == area }
+        val titles = section.titles.filter { it.listedIn(area, ticked[provider.file].orEmpty()) }
         if (titles.isEmpty()) continue
         val name = section.name.replace(provider.name, "", ignoreCase = true)
             .trim(' ', '-', '|', ':', '•').ifBlank { area.label }
@@ -126,7 +131,7 @@ internal fun rememberContentRows(store: ProviderRepository, catalog: ProviderCat
         loading = false
     }
     return ContentRows(rows, loading || !restored, providers) {
-        it.areaWithin(ticked[it.provider.file].orEmpty()) == area
+        it.listedIn(area, ticked[it.provider.file].orEmpty())
     }
 }
 

@@ -87,7 +87,7 @@ internal object VinodhamAccess {
 
     // The dashboard stores "name|live,movies,series"; a bare name was saved before sections existed and means all.
     private fun parsePlugin(value: String): Pair<String, Set<ContentArea>> {
-        if ('|' !in value) return value to ContentArea.entries.toSet()
+        if ('|' !in value) return value to (ContentArea.entries - ContentArea.Sports).toSet()
         val keys = value.substringAfterLast('|').split(',')
         return value.substringBeforeLast('|') to ContentArea.entries.filter { it.name.lowercase() in keys }.toSet()
     }

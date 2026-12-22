@@ -49,7 +49,7 @@
 const db = supabase.createClient("https://nwktssfkyqtxgqmthpwe.supabase.co", "sb_publishable_5N8VegFrTnU5_BHBWXt7bQ_9EhIWvd9");
 const LANGUAGES = ["Telugu", "Hindi", "Tamil", "Kannada", "Malayalam", "English"];
 const CATEGORIES = ["News", "Entertainment", "Sports", "Movies", "Music", "Kids", "Devotional"];
-const SECTIONS = { live: "Live TV", movies: "Movies", series: "Series" };
+const SECTIONS = { live: "Live TV", sports: "Sports", movies: "Movies", series: "Series" };
 const TABS = { pins: "PINs & users", playlists: "Live playlists", repos: "Movies & series sources", version: "App update" };
 
 const main = document.getElementById("main");
@@ -132,7 +132,7 @@ const remove = (table, column, value, question) => action(async () => {
 // A source's plugins are stored as "name|live,movies,series"; a bare name (older save) means every section.
 function parsePlugin(value) {
   const at = value.lastIndexOf("|");
-  if (at < 0) return [value, new Set(Object.keys(SECTIONS))];
+  if (at < 0) return [value, new Set(Object.keys(SECTIONS).filter(key => key !== "sports"))];
   return [value.slice(0, at), new Set(value.slice(at + 1).split(",").filter(key => key in SECTIONS))];
 }
 const sectionNames = value => {

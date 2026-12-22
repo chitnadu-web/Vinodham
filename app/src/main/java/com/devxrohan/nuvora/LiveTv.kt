@@ -43,16 +43,26 @@ internal data class LiveChannel(
     val headers: Map<String, String>,
     /** Set for CloudStream channels, whose stream address is only resolved when played. */
     val title: ProviderTitle? = null,
+    /** From a plugin the admin ticked for Sports. */
+    val sports: Boolean = false,
 ) {
     val key get() = "$category|$source|$url"
 }
 
-private fun cloudChannel(category: String, title: ProviderTitle): LiveChannel {
+private fun cloudChannel(category: String, title: ProviderTitle, sports: Boolean): LiveChannel {
     val language = title.provider.language?.takeIf { it.isNotBlank() }
         ?.let { java.util.Locale.forLanguageTag(it).getDisplayLanguage(java.util.Locale.ENGLISH).ifBlank { it } }
     return LiveChannel(title.name.ifBlank { "Live channel" }, title.poster.orEmpty(), category, language ?: "Other",
-        title.provider.key, title.url, title.posterHeaders, title)
+        title.provider.key, title.url, title.posterHeaders, title, sports)
 }
+
+private const val SPORTS = "Sports"
+// Always offered: most of their channels only turn up when the plugins are searched.
+private val MAIN_LANGUAGES = listOf("Telugu", "Tamil", "Malayalam", "Kannada", "Hindi")
+
+private fun LiveChannel.inCategory(selected: String): Boolean =
+    if (selected == SPORTS) sports || category.contains("sport", true)
+    else language.equals(selected, true) || name.contains(selected, true) || category.contains(selected, true)
 
 internal data class LiveLoad(val channels: List<LiveChannel>, val failedPlaylists: List<String>)
 
@@ -190,15 +200,18 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
     val playlists = VinodhamAccess.catalog.playlists
     var load by remember { mutableStateOf(LiveTv.cachedLoad(playlists)) }
     var category by rememberSaveable { mutableStateOf<String?>(null) }
-    var language by rememberSaveable { mutableStateOf<String?>(null) }
     var search by rememberSaveable { mutableStateOf("") }
     val searchFocus = remember { FocusRequester() }
     val focus = LocalFocusManager.current
     LaunchedEffect(playlists) { load = LiveTv.load(playlists) }
 
     val cloud = rememberContentRows(store, catalog, ContentArea.Live)
-    val cloudChannels = remember(cloud.rows) {
-        cloud.rows.flatMap { row -> row.titles.map { cloudChannel(row.name, it) } }.distinctBy { it.key }
+    val sports = rememberContentRows(store, catalog, ContentArea.Sports)
+    val cloudChannels = remember(cloud.rows, sports.rows) {
+        // Sports first, so a channel in both keeps its sports mark.
+        (sports.rows.flatMap { row -> row.titles.map { cloudChannel(row.name, it, true) } } +
+            cloud.rows.flatMap { row -> row.titles.map { cloudChannel(row.name, it, false) } })
+            .distinctBy { "${it.source}|${it.url}" }
     }
     val data = load
     val channels = remember(data, cloudChannels) { data?.channels.orEmpty() + cloudChannels }
@@ -207,25 +220,32 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
         return
     }
     val failed = data?.failedPlaylists.orEmpty()
-    // Only categories and languages that really have channels are offered.
-    val categories = remember(channels) { channels.map { it.category }.distinct().sorted() }
-    val languages = remember(channels) { channels.map { it.language }.distinct().sorted() }
-    // A plugin's home page only carries some of its channels, so a search asks the plugins as well.
+    val categories = remember(channels) {
+        (listOf(SPORTS) + MAIN_LANGUAGES + channels.map { it.language }.filter { it != "Other" }.sorted())
+            .distinctBy { it.lowercase() }
+    }
+    // A plugin's home page only carries some of its channels, so a search or a language asks the plugins as well.
+    val providers = remember(cloud.providers, sports.providers) { (cloud.providers + sports.providers).distinctBy { it.key } }
     var searching by remember { mutableStateOf(false) }
-    val found by produceState(emptyList<LiveChannel>(), search, cloud.providers) {
+    val found by produceState(emptyList<LiveChannel>(), search, category, providers) {
         value = emptyList()
-        val term = search.trim()
-        searching = term.length >= 2 && cloud.providers.isNotEmpty()
-        if (!searching) return@produceState
+        val typed = search.trim().takeIf { it.length >= 2 }
+        val language = category?.takeIf { typed == null && it != SPORTS }
+        val term = typed ?: language
+        searching = term != null && providers.isNotEmpty()
+        if (term == null || providers.isEmpty()) return@produceState
         delay(600)
-        catalog.searchAll(cloud.providers, term) { _, section ->
-            value = value + section.titles.filter(cloud.belongs).map { cloudChannel("Search results", it) }
+        catalog.searchAll(providers, term) { _, section ->
+            value = value + section.titles.filter { cloud.belongs(it) || sports.belongs(it) }.map {
+                val channel = cloudChannel(language ?: "Search results", it, sports.belongs(it))
+                if (language == null) channel else channel.copy(language = language)
+            }
         }
         searching = false
     }
-    val visible = remember(channels, found, category, language, search) {
+    val visible = remember(channels, found, category, search) {
         (channels.matching(search) + found)
-            .filter { (category == null || it.category == category) && (language == null || it.language == language) }
+            .filter { channel -> category?.let { channel.inCategory(it) } ?: true }
             .distinctBy { "${it.source}|${it.url}" }
     }
 
@@ -240,8 +260,7 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
                 )
             }
         }
-        if (categories.size > 1) FilterRow("Category", categories, category) { category = it }
-        if (languages.size > 1) FilterRow("Language", languages, language) { language = it }
+        FilterRow("Category", categories, category) { category = it }
         if (failed.isNotEmpty()) {
             val reasons = failed.map { it.substringAfterLast(" (").removeSuffix(")") }.distinct().joinToString()
             Text("${failed.size} channel list(s) could not be loaded ($reasons)", color = MaterialTheme.colorScheme.error,
@@ -251,10 +270,11 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(when {
                     searching -> "Searching…"
-                    channels.isEmpty() && cloud.loading -> "Loading channels…"
+                    cloud.loading || sports.loading -> "Loading channels…"
                     channels.isEmpty() && failed.isNotEmpty() -> "Could not load the channels. Check your connection and try again."
                     channels.isEmpty() -> "No live channels are available for your PIN yet."
                     search.isNotBlank() -> "No channels match \"${search.trim()}\"."
+                    category == SPORTS -> "No sports channels yet. Tick Sports for a plugin in the dashboard."
                     else -> "No channels match this filter."
                 }, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
