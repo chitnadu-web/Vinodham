@@ -254,6 +254,14 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
         (channels.matching(search) + found)
             .filter { channel -> category?.let { channel.inCategory(it) } ?: true }
             .distinctBy { "${it.source}|${it.url}" }
+            .sortedWith(BY_NAME)
+    }
+    val grid = rememberLazyGridState()
+    // The grid follows its first item when the list changes; at the top it must stay at the top instead.
+    remember(visible) {
+        Snapshot.withoutReadObservation {
+            if (grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset == 0) grid.requestScrollToItem(0)
+        }
     }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
