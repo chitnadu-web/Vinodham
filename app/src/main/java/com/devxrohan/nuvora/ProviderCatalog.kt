@@ -321,8 +321,10 @@ internal class ProviderCatalog(
             val drm = link.optJSONObject("drm")
             StreamResult.from(JSONObject(link.toString())
                 .put("url", address)
-                .put("source", link.text("name") ?: link.text("source") ?: title.provider.name)
-                .put("providerName", title.provider.name)
+                // Source names are never shown to users.
+                .put("source", (link.text("name") ?: link.text("source") ?: "Server")
+                    .replace(title.provider.name, "Server", ignoreCase = true))
+                .put("providerName", "Server")
                 .put("headers", headers)
                 .put("subtitles", JSONArray(captions.map(SubtitleFile::json)))
                 .put("drmKid", drm?.text("kid"))

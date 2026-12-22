@@ -258,7 +258,7 @@ internal fun ProviderBrowseScreen(
                 } else null
                 listOfNotNull(cloud, extra).joinAll()
                 if (answered == 0 && (targets.isNotEmpty() || includeExtra)) {
-                    failure = searchIssues.singleOrNull()?.second ?: "Couldn't get search results"
+                    failure = "Couldn't get search results"
                 }
             }
         } catch (cancelled: CancellationException) {
@@ -435,7 +435,7 @@ internal fun ProviderBrowseScreen(
                                 val rowFocus = firstMatchFocus.takeIf { bestMatches.isEmpty() && key == keys.first() }
                                 if (section != null) {
                                     val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
-                                    SearchResultShelf(section.name, "CloudStream", section.titles.distinctBy(ProviderTitle::key),
+                                    SearchResultShelf("Results", null, section.titles.distinctBy(ProviderTitle::key),
                                         ProviderTitle::key, rowState, firstFocus = rowFocus) { title, modifier ->
                                         ProviderPoster(title, artwork, catalog, modifier, catalogCard = true, tmdbKey = tmdbKey) {
                                             suggestionPanel = false
@@ -485,10 +485,10 @@ internal fun ProviderBrowseScreen(
             }, content = content)
     }
     if (filtersOpen) SearchFilterSheet(selectedFilter, { selectedFilter = it }, close = { filtersOpen = false },
-        providers = if (homeSearchOnly) emptyList() else providerOptions,
+        providers = emptyList(),
         chosen = chosenProviders?.toSet(),
         setProviders = if (homeSearchOnly) null else { keys -> chosenProviders = keys?.let { ArrayList(it) } },
-        scopedProvider = scopedProvider?.let { SearchProviderOption(it.key, it.name, it.iconUrl) }, artwork = artwork,
+        scopedProvider = null, artwork = artwork,
         providerOrder = searchProviderOrder, setProviderOrder = { searchHistory.setProviderOrder(it) })
     if (sourcePicker?.open ?: choosing) ProviderPicker(
         providers, active, artwork, remote, pins, store::toggleHomePin, store, installed,

@@ -20,7 +20,7 @@ import java.net.URL
  */
 object VinodhamAccess {
     data class Playlist(val id: String, val name: String, val url: String, val category: String, val language: String)
-    data class Repo(val id: String, val name: String, val url: String, val language: String)
+    data class Repo(val id: String, val name: String, val url: String, val language: String, val plugins: List<String>)
     data class Catalog(val playlists: List<Playlist>, val repos: List<Repo>) {
         /** Only languages that actually have content for this PIN. */
         val languages: List<String> get() = (playlists.map { it.language } + repos.map { it.language }).distinct().sorted()
@@ -75,7 +75,11 @@ object VinodhamAccess {
             json.optJSONArray("playlists").mapObjects {
                 Playlist(it.getString("id"), it.getString("name"), it.getString("url"), it.getString("category"), it.getString("language"))
             },
-            json.optJSONArray("repos").mapObjects { Repo(it.getString("id"), it.getString("name"), it.getString("url"), it.getString("language")) },
+            json.optJSONArray("repos").mapObjects {
+                val plugins = it.optJSONArray("plugins") ?: JSONArray()
+                Repo(it.getString("id"), it.getString("name"), it.getString("url"), it.getString("language"),
+                    (0 until plugins.length()).map(plugins::getString))
+            },
         )
     }
 

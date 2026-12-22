@@ -227,12 +227,8 @@ class MainActivity : com.lagradost.cloudstream3.MainActivity() {
                         }
                         launch { check("Stremio add-ons") { addons.refreshAll(onFailure = ::logFailure) } }
                     }
-                    if (updatedExtensions.isNotEmpty()) {
-                        val names = updatedExtensions.distinct()
-                        updatedExtensions = emptyList()
-                        notices.show("${context.getString(R.string.update_extensions_title)}: ${names.joinToString()}")
-                        notifyExtensionUpdates(names)
-                    }
+                    // Updates are silent: source names are never shown to users.
+                    if (updatedExtensions.isNotEmpty()) updatedExtensions = emptyList()
                 }
                 NuvoraTheme {
                     PinGate {
@@ -356,7 +352,8 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
     val providerRecovery = rememberStartupRecovery(providers, StartupJob.Providers, enabled = selected != null) {
         providers.restore()
     }
-    val assignedRepositories = VinodhamAccess.catalog.repos.map { it.url }
+    val assignedRepositories = VinodhamAccess.catalog.repos.groupBy { it.url }
+        .mapValues { (_, rows) -> rows.flatMap { it.plugins }.toSet() }
     val signedIn = VinodhamAccess.signedIn
     LaunchedEffect(providers, assignedRepositories, signedIn) {
         // Signed out means the catalog is empty only until the next PIN, so keep what is installed.
@@ -364,11 +361,13 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
         VinodhamAccess.contentStatus = if (assignedRepositories.isEmpty()) "" else "Setting up your movies and series…"
         try {
             val failures = providers.syncAssignedRepositories(assignedRepositories)
-            VinodhamAccess.contentStatus = if (failures.isEmpty()) "" else "Some sources could not be installed: ${failures.first()}"
+            failures.forEach { android.util.Log.w("Vinodham", it) }
+            VinodhamAccess.contentStatus = if (failures.isEmpty()) "" else "Some content could not be set up. It will be retried."
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            VinodhamAccess.contentStatus = "Could not set up movies and series: ${failure.message}"
+            android.util.Log.w("Vinodham", "Content setup failed", failure)
+            VinodhamAccess.contentStatus = "Could not set up movies and series."
         }
     }
     val downloadRecovery = rememberStartupRecovery(downloads, StartupJob.Downloads) {
@@ -1016,7 +1015,8 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
     val previewEnabled = catalogPreview.isNotEmpty()
     val navigationPage = if (previewEnabled && page == Destination.Explore) Destination.Home else page
     val primary = listOf(Destination.Launcher, Destination.Search, Destination.Settings)
-    val fullScreen = page == Destination.Launcher || page == Destination.LiveTv
+    val fullScreen = page == Destination.Launcher
+    var showSeries by rememberSaveable { mutableStateOf(false) }
     var searchFromHome by rememberSaveable { mutableStateOf(false) }
     var searchFocusRequest by remember { mutableIntStateOf(0) }
     var focusHomeSearchButton by remember { mutableStateOf(false) }
@@ -1078,7 +1078,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                 if (wide && !fullScreen) {
                     val railSelection = when {
                         subpage -> Destination.Settings
-                        navigationPage == Destination.Home -> Destination.Launcher
+                        navigationPage == Destination.Home || navigationPage == Destination.LiveTv -> Destination.Launcher
                         else -> navigationPage
                     }
                     if (television) {
@@ -1148,7 +1148,21 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                                 PreviewCatalogChips(pick = openPreviewCatalog)
                             }
                             when (page) {
-                                Destination.Home, Destination.Search -> routeState.SaveableStateProvider(route) {
+                                Destination.Home -> routeState.SaveableStateProvider(if (showSeries) "series" else "movies") {
+                                    val area = if (showSeries) ContentArea.Series else ContentArea.Movies
+                                    val recent = if (!settings.recordHistory) emptyList() else watching.filter {
+                                        it.item.source == "cloudstream" &&
+                                            ContentArea.of(it.item.kind, it.item.syncData["providerContentType"]) == area
+                                    }.take(30)
+                                    VinodhamBrowseScreen(area, providers, providerCatalog, catalog, settings.tmdbKey,
+                                        continueWatching = {
+                                            if (recent.isNotEmpty()) CatalogContinueWatchingShelf(recent, catalog, ::resumeHistory,
+                                                remove = { history.remove(it.item.url) },
+                                                info = { openSaved(it.parentItem()) },
+                                                clear = history::clearProgress)
+                                        }) { title -> providerTitle = title }
+                                }
+                                Destination.Search -> routeState.SaveableStateProvider(route) {
                                     ProviderBrowseScreen(providers, providerCatalog, artwork = catalog, tmdbKey = settings.tmdbKey,
                                         search = page == Destination.Search,
                                         remote = television, searchHistory = searchHistory,
@@ -1221,11 +1235,15 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                                         }
                                     }
                                 }
-                                Destination.Launcher -> VinodhamLauncher(openLive = { page = Destination.LiveTv }, openMovies = { page = Destination.Home }, openSeries = { page = Destination.Home }, openSettings = { page = Destination.Settings })
+                                Destination.Launcher -> VinodhamLauncher(openLive = { page = Destination.LiveTv }, openMovies = { showSeries = false; page = Destination.Home }, openSeries = { showSeries = true; page = Destination.Home }, openSettings = { page = Destination.Settings })
                                 Destination.LiveTv -> routeState.SaveableStateProvider(page.name) {
-                                    LiveTvScreen { channel ->
-                                        val item = MediaItem(channel.name, channel.url, channel.logo, kind = MediaKind.livestream, provider = channel.source, headers = channel.headers)
-                                        launchPlayback(PlaybackLaunch(item, StreamResult(channel.url, channel.source, channel.source, headers = channel.headers), skipFindingScreen = true))
+                                    LiveTvScreen(providers, providerCatalog) { channel ->
+                                        val cloudTitle = channel.title
+                                        if (cloudTitle != null) providerHero.play(cloudTitle)
+                                        else {
+                                            val item = MediaItem(channel.name, channel.url, channel.logo, kind = MediaKind.livestream, provider = channel.source, headers = channel.headers)
+                                            launchPlayback(PlaybackLaunch(item, StreamResult(channel.url, "Server", "Server", headers = channel.headers), skipFindingScreen = true))
+                                        }
                                     }
                                 }
                                 Destination.Downloads -> routeState.SaveableStateProvider(page.name) {

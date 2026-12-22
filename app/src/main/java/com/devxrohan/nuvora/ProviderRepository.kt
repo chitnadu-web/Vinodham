@@ -251,7 +251,8 @@ internal class ProviderRepository(private val context: Context, private val engi
      * Makes the installed CloudStream repositories match what the PIN is assigned: installs every plugin of each
      * assigned repository and removes repositories that an earlier assignment installed. Returns what failed.
      */
-    suspend fun syncAssignedRepositories(addresses: List<String>): List<String> {
+    suspend fun syncAssignedRepositories(assigned: Map<String, Set<String>>): List<String> {
+        val addresses = assigned.keys.toList()
         restore()
         val managed = JSONObject(prefs.getString(assignedRepositoriesKey, null) ?: "{}")
         fun saveManaged() = prefs.edit().putString(assignedRepositoriesKey, managed.toString()).apply()
@@ -268,7 +269,12 @@ internal class ProviderRepository(private val context: Context, private val engi
                 managed.put(address, url)
                 saveManaged()
                 refreshRepository(url)
+                // Only the plugins ticked in the admin dashboard are kept.
+                val selected = assigned.getValue(address)
+                savedPlugins.value.filter { it.metadata.repository == url && it.metadata.internalName !in selected }
+                    .forEach { uninstall(it) }
                 for (entry in savedRepositories.value.firstOrNull { it.url == url }?.entries.orEmpty()) {
+                    if (entry.internalName !in selected) continue
                     if (savedPlugins.value.any { it.metadata.identity == entry.identity }) continue
                     try {
                         install(entry)

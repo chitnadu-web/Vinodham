@@ -1,0 +1,142 @@
+package com.devxrohan.nuvora
+
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+
+internal enum class ContentArea(val label: String) {
+    Movies("Movies"), Series("Series"), Live("Live TV");
+
+    companion object {
+        fun of(kind: MediaKind, type: String?): ContentArea = when {
+            kind == MediaKind.livestream -> Live
+            kind == MediaKind.series -> Series
+            kind == MediaKind.anime && type?.contains("movie", ignoreCase = true) != true -> Series
+            else -> Movies
+        }
+    }
+}
+
+private fun ProviderRef.areas(): Set<ContentArea> =
+    contentTypes.map { ContentArea.of(MediaKind.from(it), it) }.toSet()
+
+// Untyped cards are read as movies, so a source that only offers one area decides for them.
+private fun ProviderTitle.area(): ContentArea =
+    provider.areas().singleOrNull()?.takeIf { contentType == null } ?: ContentArea.of(kind, contentType)
+
+internal data class ContentRows(val rows: List<ProviderSection>, val loading: Boolean, val hasSources: Boolean)
+
+/** One catalogue merged from every installed source, so source names never appear. */
+private fun mergeRows(providers: List<ProviderRef>, results: Map<String, List<ProviderSection>>, area: ContentArea): List<ProviderSection> {
+    val merged = LinkedHashMap<String, Pair<String, MutableList<ProviderTitle>>>()
+    for (provider in providers) for (section in results[provider.key].orEmpty()) {
+        val titles = section.titles.filter { it.area() == area }
+        if (titles.isEmpty()) continue
+        val name = section.name.replace(provider.name, "", ignoreCase = true)
+            .trim(' ', '-', '|', ':', '•').ifBlank { area.label }
+        merged.getOrPut(name.lowercase()) { name to mutableListOf() }.second.addAll(titles)
+    }
+    return merged.map { (id, row) -> ProviderSection(row.first, row.second.distinctBy(ProviderTitle::key), id) }
+}
+
+@Composable
+internal fun rememberContentRows(store: ProviderRepository, catalog: ProviderCatalog, area: ContentArea, retry: Int = 0): ContentRows {
+    val installed by store.installed.collectAsState()
+    var restored by remember { mutableStateOf(false) }
+    LaunchedEffect(store) {
+        try { store.restore() }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { }
+        restored = true
+    }
+    val providers = remember(installed, restored, area) {
+        store.registeredProviders(includeStartupCache = true)
+            .filter { it.hasHome && (it.contentTypes.isEmpty() || area in it.areas()) }
+    }
+    var rows by remember(area) { mutableStateOf(emptyList<ProviderSection>()) }
+    var loading by remember(area) { mutableStateOf(true) }
+    LaunchedEffect(providers, area, retry) {
+        loading = true
+        val results = HashMap<String, List<ProviderSection>>()
+        fun publish(provider: ProviderRef, sections: List<ProviderSection>) {
+            results[provider.key] = sections
+            rows = mergeRows(providers, results, area)
+        }
+        if (providers.isEmpty()) rows = emptyList()
+        val slots = Semaphore(4)
+        coroutineScope {
+            providers.forEach { provider ->
+                launch {
+                    slots.withPermit {
+                        try {
+                            catalog.cachedHome(provider)?.let { publish(provider, it) }
+                            publish(provider, catalog.home(provider, refresh = retry > 0))
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            // One broken source must not hide the others.
+                        }
+                    }
+                }
+            }
+        }
+        loading = false
+    }
+    return ContentRows(rows, loading || !restored, providers.isNotEmpty())
+}
+
+@Composable
+internal fun VinodhamBrowseScreen(
+    area: ContentArea,
+    store: ProviderRepository,
+    catalog: ProviderCatalog,
+    artwork: TmdbService,
+    tmdbKey: String,
+    continueWatching: @Composable () -> Unit,
+    open: (ProviderTitle) -> Unit,
+) {
+    var retry by rememberSaveable { mutableIntStateOf(0) }
+    val content = rememberContentRows(store, catalog, area, retry)
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        item(key = "heading") {
+            Text(area.label, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.headlineMedium)
+        }
+        item(key = "continue") { continueWatching() }
+        items(content.rows, key = { "row:${it.id}" }) { section ->
+            ProviderBrowseSection(section.name) {
+                LazyRow(Modifier.focusGroup(), contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(section.titles, key = ProviderTitle::key) { title ->
+                        ProviderPoster(title, artwork, catalog, catalogCard = true, tmdbKey = tmdbKey) { open(title) }
+                    }
+                }
+            }
+        }
+        if (content.loading) item(key = "loading") {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        } else if (content.rows.isEmpty()) item(key = "empty") {
+            Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(VinodhamAccess.contentStatus.ifBlank {
+                    if (content.hasSources) "Nothing found. Check your connection and try again."
+                    else "No ${area.label.lowercase()} are available for your PIN yet."
+                }, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Button({ retry++ }) { Text("Retry") }
+            }
+        }
+    }
+}

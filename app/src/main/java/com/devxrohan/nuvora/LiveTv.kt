@@ -38,8 +38,17 @@ internal data class LiveChannel(
     val source: String,
     val url: String,
     val headers: Map<String, String>,
+    /** Set for CloudStream channels, whose stream address is only resolved when played. */
+    val title: ProviderTitle? = null,
 ) {
     val key get() = "$category|$source|$url"
+}
+
+private fun cloudChannel(category: String, title: ProviderTitle): LiveChannel {
+    val language = title.provider.language?.takeIf { it.isNotBlank() }
+        ?.let { java.util.Locale.forLanguageTag(it).getDisplayLanguage(java.util.Locale.ENGLISH).ifBlank { it } }
+    return LiveChannel(title.name.ifBlank { "Live channel" }, title.poster.orEmpty(), category, language ?: "Other",
+        title.provider.key, title.url, title.posterHeaders, title)
 }
 
 internal data class LiveLoad(val channels: List<LiveChannel>, val failedPlaylists: List<String>)
@@ -138,7 +147,7 @@ internal object LiveTv {
 
     private val logos = object : LruCache<String, Bitmap>(80) {}
 
-    suspend fun logo(address: String): Bitmap? {
+    suspend fun logo(address: String, headers: Map<String, String> = emptyMap()): Bitmap? {
         if (address.isBlank()) return null
         logos.get(address)?.let { return it }
         return withContext(Dispatchers.IO) {
@@ -146,6 +155,7 @@ internal object LiveTv {
                 val connection = (URL(address).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 8000
                     readTimeout = 8000
+                    headers.forEach { (name, value) -> setRequestProperty(name, value) }
                 }
                 try {
                     val bytes = connection.inputStream.use { readUpTo(it, 2 * 1024 * 1024) }
@@ -162,37 +172,44 @@ internal object LiveTv {
 }
 
 @Composable
-internal fun LiveTvScreen(onPlay: (LiveChannel) -> Unit) {
+internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, onPlay: (LiveChannel) -> Unit) {
     val playlists = VinodhamAccess.catalog.playlists
     var load by remember { mutableStateOf(LiveTv.cachedLoad(playlists)) }
     var category by rememberSaveable { mutableStateOf<String?>(null) }
     var language by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(playlists) { load = LiveTv.load(playlists) }
 
+    val cloud = rememberContentRows(store, catalog, ContentArea.Live)
+    val cloudChannels = remember(cloud.rows) {
+        cloud.rows.flatMap { row -> row.titles.map { cloudChannel(row.name, it) } }.distinctBy { it.key }
+    }
     val data = load
-    if (data == null) {
+    val channels = data?.channels.orEmpty() + cloudChannels
+    if (data == null && channels.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         return
     }
+    val failed = data?.failedPlaylists.orEmpty()
     // Only categories and languages that really have channels are offered.
-    val categories = data.channels.map { it.category }.distinct().sorted()
-    val languages = data.channels.map { it.language }.distinct().sorted()
-    val visible = data.channels.filter { (category == null || it.category == category) && (language == null || it.language == language) }
+    val categories = channels.map { it.category }.distinct().sorted()
+    val languages = channels.map { it.language }.distinct().sorted()
+    val visible = channels.filter { (category == null || it.category == category) && (language == null || it.language == language) }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Live TV", style = MaterialTheme.typography.headlineMedium)
         if (categories.size > 1) FilterRow("Category", categories, category) { category = it }
         if (languages.size > 1) FilterRow("Language", languages, language) { language = it }
-        if (data.failedPlaylists.isNotEmpty()) {
-            Text("Could not load: ${data.failedPlaylists.joinToString()}", color = MaterialTheme.colorScheme.error,
+        if (failed.isNotEmpty()) {
+            val reasons = failed.map { it.substringAfterLast(" (").removeSuffix(")") }.distinct().joinToString()
+            Text("${failed.size} channel list(s) could not be loaded ($reasons)", color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall)
         }
         if (visible.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(when {
-                    playlists.isEmpty() -> "No playlists are assigned to your PIN yet."
-                    data.channels.isEmpty() && data.failedPlaylists.isNotEmpty() -> "Could not load the playlist. Check your connection and try again."
-                    data.channels.isEmpty() -> "The assigned playlists have no channels."
+                    channels.isEmpty() && cloud.loading -> "Loading channels…"
+                    channels.isEmpty() && failed.isNotEmpty() -> "Could not load the channels. Check your connection and try again."
+                    channels.isEmpty() -> "No live channels are available for your PIN yet."
                     else -> "No channels match this filter."
                 }, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -224,7 +241,7 @@ private fun FilterRow(label: String, options: List<String>, selected: String?, o
 @Composable
 private fun ChannelCard(channel: LiveChannel, onClick: () -> Unit) {
     val shape = RoundedCornerShape(14.dp)
-    val logo by produceState<Bitmap?>(null, channel.logo) { value = LiveTv.logo(channel.logo) }
+    val logo by produceState<Bitmap?>(null, channel.logo) { value = LiveTv.logo(channel.logo, channel.headers) }
     Surface(onClick = onClick, shape = shape, color = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = Modifier.fillMaxWidth().tvFocusHighlight(shape)) {
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -233,7 +250,7 @@ private fun ChannelCard(channel: LiveChannel, onClick: () -> Unit) {
             }
             Column(Modifier.weight(1f)) {
                 Text(channel.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                Text("${channel.category} · ${channel.source}", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                Text(channel.category, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
         }

@@ -247,7 +247,7 @@ internal fun ProviderDetailDialog(
                     val imdb by produceState(item.imdbRating, item.url, item.imdbId, current != null) {
                         if (current != null && value == null) value = artwork.imdbRating(item)
                     }
-                    val metadata = listOfNotNull(title.provider.name, item.contentRating) +
+                    val metadata = listOfNotNull(item.contentRating) +
                         mediaPresentationLabels(item, imdb, tags = 0)
                     Text(metadata.distinct().joinToString(" · "), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
