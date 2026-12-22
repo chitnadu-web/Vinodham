@@ -9,11 +9,13 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -59,6 +61,11 @@ private fun cloudChannel(category: String, title: ProviderTitle, sports: Boolean
 private const val SPORTS = "Sports"
 // Always offered: most of their channels only turn up when the plugins are searched.
 private val MAIN_LANGUAGES = listOf("Telugu", "Tamil", "Malayalam", "Kannada", "Hindi")
+
+// Lists tag names with a region, as in "IN| " or "ASIA-IN| "; channels are ordered by what follows.
+private val REGION_PREFIX = Regex("""^\s*\|?\s*[A-Za-z]{2,5}(?:[- ][A-Za-z]{2,3})?\s*[|:]\s*""")
+
+private val BY_NAME = compareBy<LiveChannel, String>(String.CASE_INSENSITIVE_ORDER) { it.name.replaceFirst(REGION_PREFIX, "") }
 
 private fun LiveChannel.inCategory(selected: String): Boolean =
     if (selected == SPORTS) sports || category.contains("sport", true)
@@ -279,7 +286,7 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
                 }, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
-            LazyVerticalGrid(GridCells.Adaptive(190.dp), Modifier.fillMaxSize(),
+            LazyVerticalGrid(GridCells.Adaptive(190.dp), Modifier.fillMaxSize(), state = grid,
                 contentPadding = PaddingValues(vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(visible, key = { it.key }) { channel ->
