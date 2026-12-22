@@ -73,12 +73,14 @@ android {
             buildConfigField("String", name, "\"" + value.get() + "\"")
         }
         buildConfigField("String", "TMDB_FALLBACK_URL", "\"${tmdbFallbackUrl.get()}\"")
+        buildConfigField("String", "SUPABASE_URL", "\"https://nwktssfkyqtxgqmthpwe.supabase.co\"")
+        buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"sb_publishable_5N8VegFrTnU5_BHBWXt7bQ_9EhIWvd9\"")
     }
     splits {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+            include("arm64-v8a")
             isUniversalApk = diagnosticFlag("NUVORA_UNIVERSAL_APK").get()
         }
     }

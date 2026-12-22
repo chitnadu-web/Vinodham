@@ -235,6 +235,7 @@ class MainActivity : com.lagradost.cloudstream3.MainActivity() {
                     }
                 }
                 NuvoraTheme {
+                    PinGate {
                     if (preferences.setupComplete) {
                         val discoveryCache = remember { ExploreDiscoveryCache() }
                         CompositionLocalProvider(LocalExploreDiscoveryCache provides discoveryCache) {
@@ -247,6 +248,7 @@ class MainActivity : com.lagradost.cloudstream3.MainActivity() {
                         FirstRunSetup(preferences, repository) {
                             requestUpdatePermission(openSettingsIfAlreadyAsked = true)
                         }
+                    }
                     }
                     val manuallyRequested by appUpdateRequested.collectAsState()
                     val available = appUpdate?.takeIf { preferences.notifyAppUpdates && reopenCount >= remindAt }

@@ -222,7 +222,7 @@ internal class SettingsRepository(context: Context) {
             preferences.getString("doh_custom_url", "").orEmpty(),
         ),
         playbackDiagnostics = preferences.getBoolean("dev_playback_diagnostics", false),
-        language = preferences.getString("language", null),
+        language = preferences.getString("language", "en"),
         setupComplete = preferences.getBoolean("setup_complete", false),
         browseLayout = BrowseLayout.entries.firstOrNull { it.name == preferences.getString("browse_layout", null) } ?: BrowseLayout.Auto,
         providerLanguages = preferences.getStringSet("provider_languages", null).orEmpty().toSet(),
