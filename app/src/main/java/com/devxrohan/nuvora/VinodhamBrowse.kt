@@ -102,9 +102,14 @@ internal fun rememberContentRows(store: ProviderRepository, catalog: ProviderCat
         restored = true
     }
     val repos = VinodhamAccess.catalog.repos
-    val ticked = remember(installed, repos) {
+    val onlyProviders = VinodhamAccess.catalog.onlyProviders
+    val allowedProviderSet = remember(onlyProviders) { onlyProviders.map { it.lowercase() }.toSet() }
+    val ticked = remember(installed, repos, allowedProviderSet) {
         installed.associate { plugin ->
-            plugin.file to repos.flatMap { it.plugins[plugin.metadata.internalName].orEmpty() }.toSet()
+            val internal = plugin.metadata.internalName
+            val allowed = allowedProviderSet.isEmpty() || internal.lowercase() in allowedProviderSet
+            val areas = if (allowed) repos.flatMap { it.plugins[internal].orEmpty() }.toSet() else emptySet()
+            plugin.file to areas
         }
     }
     val providers = remember(ticked, restored, area) {
@@ -339,13 +344,23 @@ internal fun VinodhamBrowseScreen(
 private fun BrowseRowSkeleton(remote: Boolean) {
     val width = if (remote) televisionBrowseMetrics().posterWidth else 138.dp
     val height = width * 1.48f
+    val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "skeletonPulse")
+    val alpha by pulse.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 0.90f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(900),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "skeletonAlpha",
+    )
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(
             Modifier
                 .padding(horizontal = 16.dp)
-                .size(width = 140.dp, height = 18.dp)
+                .size(width = 148.dp, height = 18.dp)
                 .clip(RoundedCornerShape(6.dp))
-                .background(VinodhamColors.SurfaceElevated),
+                .background(VinodhamColors.SurfaceElevated.copy(alpha = alpha)),
         )
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -359,7 +374,10 @@ private fun BrowseRowSkeleton(remote: Boolean) {
                         .clip(RoundedCornerShape(14.dp))
                         .background(
                             Brush.verticalGradient(
-                                listOf(VinodhamColors.SurfaceElevated, VinodhamColors.SurfaceCard),
+                                listOf(
+                                    VinodhamColors.SurfaceElevated.copy(alpha = alpha),
+                                    VinodhamColors.SurfaceCard.copy(alpha = alpha * 0.85f),
+                                ),
                             ),
                         ),
                 )

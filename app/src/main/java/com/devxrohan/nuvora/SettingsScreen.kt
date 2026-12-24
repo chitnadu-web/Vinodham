@@ -488,12 +488,17 @@ internal fun SettingsScreen(
 
 @Composable
 internal fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SettingsGroupHeading(title)
         val colors = MaterialTheme.colorScheme
         val remote = usesTelevisionLayout()
-        val groupColor = if (remote) colors.surfaceContainerLow else colors.surfaceContainer
-        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(if (remote) 12.dp else 20.dp), color = groupColor) {
+        val groupColor = VinodhamColors.SurfaceCard
+        Surface(
+            Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(if (remote) 14.dp else 18.dp),
+            color = groupColor,
+            border = androidx.compose.foundation.BorderStroke(1.dp, VinodhamColors.Border),
+        ) {
             MaterialTheme(colorScheme = colors.copy(surface = groupColor)) { Column(content = content) }
         }
     }
@@ -501,8 +506,14 @@ internal fun SettingsGroup(title: String, content: @Composable ColumnScope.() ->
 
 @Composable
 internal fun SettingsGroupHeading(title: String) {
-    Text(title, Modifier.padding(horizontal = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
-        style = MaterialTheme.typography.titleMedium)
+    Text(
+        title.uppercase(),
+        Modifier.padding(horizontal = 4.dp),
+        color = VinodhamColors.AmberSoft,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+        letterSpacing = androidx.compose.ui.unit.TextUnit(0.9f, androidx.compose.ui.unit.TextUnitType.Sp),
+    )
 }
 
 @Composable

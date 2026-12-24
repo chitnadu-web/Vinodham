@@ -362,6 +362,10 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
         try {
             val failures = providers.syncAssignedRepositories(assignedRepositories)
             failures.forEach { android.util.Log.w("Vinodham", it) }
+            VinodhamAccess.reportProviders(
+                context,
+                providers.installed.value.map { it.metadata.internalName to it.metadata.name },
+            )
             VinodhamAccess.contentStatus = if (failures.isEmpty()) "" else "Some content could not be set up. It will be retried."
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled

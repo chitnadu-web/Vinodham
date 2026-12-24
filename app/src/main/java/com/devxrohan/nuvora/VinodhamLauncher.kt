@@ -75,35 +75,48 @@ internal fun VinodhamLauncher(
                 .padding(horizontal = if (remote) 36.dp else 20.dp, vertical = if (remote) 26.dp else 18.dp),
             verticalArrangement = Arrangement.spacedBy(if (remote) 22.dp else 18.dp),
         ) {
-            // Top Brand Header
+            // Top Brand Header — showcase the logo cleanly without duplicating "VINODHAM" text.
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Image(
-                    painter = painterResource(R.drawable.vinodham_mark),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(if (remote) 44.dp else 38.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .border(1.dp, VinodhamColors.Amber.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
-                )
-                Column(Modifier.weight(1f)) {
-                    NuvoraWordmark(if (remote) 26.dp else 22.dp)
-                    if (onlyLanguages.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = VinodhamColors.SurfaceElevated.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, VinodhamColors.Amber.copy(alpha = 0.28f)),
+                    shadowElevation = 6.dp,
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.vinodham_mark),
+                        contentDescription = "Vinodham",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .height(if (remote) 46.dp else 40.dp)
+                            .widthIn(min = if (remote) 92.dp else 80.dp, max = if (remote) 136.dp else 116.dp)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
+                if (onlyLanguages.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = VinodhamColors.Amber.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, VinodhamColors.Amber.copy(alpha = 0.35f)),
+                    ) {
                         Text(
                             onlyLanguages.joinToString(" · "),
                             style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
                             color = VinodhamColors.AmberSoft,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         )
                     }
                 }
+                Spacer(Modifier.weight(1f))
                 LauncherActionPill("Settings", R.drawable.ic_nav_settings_gear, openSettings)
-                LauncherActionPill("Switch PIN", null) { VinodhamAccess.signOut(context) }
+                LauncherActionPill("Switch PIN", R.drawable.ic_action_pin) { VinodhamAccess.signOut(context) }
             }
 
             // Headline greeting
@@ -293,17 +306,19 @@ private fun LauncherCard(
             Modifier
                 .fillMaxSize()
                 .background(Brush.linearGradient(gradient))
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            accent.copy(alpha = if (focused) 0.24f else 0.14f),
+                            accent.copy(alpha = if (focused) 0.08f else 0.03f),
+                            Color.Transparent,
+                        ),
+                        center = androidx.compose.ui.geometry.Offset(x = 900f, y = 0f),
+                        radius = if (remote) 900f else 680f,
+                    ),
+                )
                 .padding(if (remote) 28.dp else 20.dp),
         ) {
-            // Soft ambient orb matching card accent.
-            Box(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .size(if (remote) 130.dp else 96.dp)
-                    .background(
-                        Brush.radialGradient(listOf(accent.copy(alpha = if (focused) 0.34f else 0.20f), Color.Transparent)),
-                    ),
-            )
 
             // Top row: icon container + badge pill
             Row(

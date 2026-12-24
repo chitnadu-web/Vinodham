@@ -23,8 +23,18 @@ internal object VinodhamAccess {
     /** [plugins] maps each ticked plugin to the sections the admin wants it in. */
     data class Repo(val id: String, val name: String, val url: String, val language: String,
         val plugins: Map<String, Set<ContentArea>>)
-    /** [onlyLanguages] is what the admin ticked for this PIN; empty means every language. */
-    data class Catalog(val playlists: List<Playlist>, val repos: List<Repo>, val onlyLanguages: List<String> = emptyList()) {
+    /**
+     * [onlyLanguages] is what the admin ticked for this PIN; empty means every language.
+     * [onlyCategories] is the ordered Live TV categories enabled for this PIN; empty means default.
+     * [onlyProviders] is the list of allowed plugin internal names for this PIN; empty means all repo-enabled plugins.
+     */
+    data class Catalog(
+        val playlists: List<Playlist>,
+        val repos: List<Repo>,
+        val onlyLanguages: List<String> = emptyList(),
+        val onlyCategories: List<String> = emptyList(),
+        val onlyProviders: List<String> = emptyList(),
+    ) {
         /** Only languages that actually have content for this PIN. */
         val languages: List<String> get() = (playlists.map { it.language } + repos.map { it.language }).distinct().sorted()
         val categories: List<String> get() = playlists.map { it.category }.distinct().sorted()
@@ -74,18 +84,24 @@ internal object VinodhamAccess {
     private fun parseCatalog(json: JSONObject): Catalog {
         fun <T> JSONArray?.mapObjects(block: (JSONObject) -> T): List<T> =
             if (this == null) emptyList() else (0 until length()).map { block(getJSONObject(it)) }
+        fun JSONArray?.toStringList(capitalize: Boolean = false): List<String> =
+            if (this == null) emptyList() else (0 until length()).mapNotNull { idx ->
+                optString(idx).takeIf { it.isNotBlank() }?.let {
+                    if (capitalize) it.replaceFirstChar(Char::uppercase) else it
+                }
+            }
         return Catalog(
-            json.optJSONArray("playlists").mapObjects {
+            playlists = json.optJSONArray("playlists").mapObjects {
                 Playlist(it.getString("id"), it.getString("name"), it.getString("url"), it.getString("category"), it.getString("language"))
             },
-            json.optJSONArray("repos").mapObjects {
+            repos = json.optJSONArray("repos").mapObjects {
                 val plugins = it.optJSONArray("plugins") ?: JSONArray()
                 Repo(it.getString("id"), it.getString("name"), it.getString("url"), it.getString("language"),
                     (0 until plugins.length()).associate { parsePlugin(plugins.getString(it)) })
             },
-            json.optJSONArray("languages")?.let { values ->
-                (0 until values.length()).map { values.getString(it).replaceFirstChar(Char::uppercase) }
-            }.orEmpty(),
+            onlyLanguages = json.optJSONArray("languages").toStringList(capitalize = true),
+            onlyCategories = json.optJSONArray("categories").toStringList(capitalize = false),
+            onlyProviders = json.optJSONArray("providers").toStringList(capitalize = false),
         )
     }
 
@@ -131,6 +147,22 @@ internal object VinodhamAccess {
             Verdict.Offline
         } catch (_: org.json.JSONException) {
             Verdict.Offline
+        }
+    }
+
+    /** Silently reports installed plugin names to Supabase so the admin can toggle them per PIN. */
+    suspend fun reportProviders(context: Context, providers: List<Pair<String, String>>) {
+        val pin = savedPin(context) ?: return
+        if (providers.isEmpty()) return
+        val array = JSONArray()
+        providers.distinctBy { it.first.lowercase() }.forEach { (internalName, displayName) ->
+            array.put(JSONObject().put("internal_name", internalName).put("display_name", displayName))
+        }
+        runCatching {
+            rpc("vin_report_providers", JSONObject()
+                .put("p_pin", pin)
+                .put("p_device", deviceId(context))
+                .put("p_providers", array))
         }
     }
 

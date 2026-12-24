@@ -77,6 +77,7 @@ private fun cloudChannel(category: String, title: ProviderTitle, sports: Boolean
 private const val SPORTS = "Sports"
 // Always offered: most of their channels only turn up when the plugins are searched.
 internal val MAIN_LANGUAGES = listOf("Telugu", "Tamil", "Malayalam", "Kannada", "Hindi")
+private val LIVE_CATEGORY_DEFAULTS = listOf("Telugu", "Hindi", "English", "Sports", "Tamil", "Malayalam", "Kannada")
 
 // Lists tag names with a region, as in "IN| " or "ASIA-IN| "; channels are ordered by what follows.
 private val REGION_PREFIX = Regex("""^\s*\|?\s*[A-Za-z]{2,5}(?:[- ][A-Za-z]{2,3})?\s*[|:]\s*""")
@@ -244,19 +245,22 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
     }
     val failed = data?.failedPlaylists.orEmpty()
     val only = VinodhamAccess.catalog.onlyLanguages
-    val categories = remember(channels, only) {
-        (listOf(SPORTS) + only.ifEmpty { MAIN_LANGUAGES + channels.map { it.language }.filter { it != "Other" }.sorted() })
-            .distinctBy { it.lowercase() }
+    val onlyCategories = VinodhamAccess.catalog.onlyCategories
+    val categories = remember(onlyCategories) {
+        onlyCategories.ifEmpty { LIVE_CATEGORY_DEFAULTS }
+    }
+    LaunchedEffect(categories) {
+        if (category != null && category !in categories) category = null
     }
     // A plugin's home page only carries some of its channels, so a search or a language asks the plugins as well.
     val providers = remember(cloud.providers, sports.providers) { (cloud.providers + sports.providers).distinctBy { it.key } }
     var searching by remember { mutableStateOf(false) }
-    val found by produceState(emptyList<LiveChannel>(), search, category, providers, only) {
+    val found by produceState(emptyList<LiveChannel>(), search, category, providers, only, categories) {
         value = emptyList()
         val typed = search.trim().takeIf { it.length >= 2 }
         val languages = when {
             typed != null || category == SPORTS -> emptyList()
-            else -> category?.let(::listOf) ?: only
+            else -> category?.let(::listOf) ?: only.ifEmpty { categories.filter { it != SPORTS } }
         }
         val terms = typed?.let(::listOf) ?: languages
         searching = terms.isNotEmpty() && providers.isNotEmpty()
@@ -270,9 +274,10 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
         }
         searching = false
     }
-    val visible = remember(channels, found, category, search, only) {
+    val visible = remember(channels, found, category, search, only, onlyCategories) {
         (channels.matching(search) + found)
             .filter { channel -> category?.let { channel.inCategory(it) } ?: true }
+            .filter { channel -> onlyCategories.isEmpty() || onlyCategories.any { channel.inCategory(it) } }
             // Sports channels the admin ticked stay, whatever their language.
             .filter { channel -> only.isEmpty() || channel.inCategory(SPORTS) || only.any { channel.inCategory(it) } }
             .distinctBy { "${it.source}|${it.url}" }
@@ -408,7 +413,7 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
             }
         } else {
             LazyVerticalGrid(
-                GridCells.Adaptive(if (usesTelevisionLayout()) 220.dp else 172.dp),
+                GridCells.Adaptive(if (usesTelevisionLayout()) 216.dp else 164.dp),
                 Modifier.fillMaxSize(),
                 state = grid,
                 contentPadding = PaddingValues(top = 6.dp, bottom = if (usesTelevisionLayout()) 24.dp else 96.dp),
@@ -511,14 +516,14 @@ internal fun ChannelCard(channel: LiveChannel, modifier: Modifier = Modifier, on
         ) {
             Box(
                 Modifier
-                    .size(54.dp)
+                    .size(56.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(
                         Brush.linearGradient(
-                            listOf(VinodhamColors.SurfaceElevated, VinodhamColors.SurfaceLow),
+                            listOf(Color(0xFF232333), Color(0xFF161622)),
                         ),
                     )
-                    .border(1.dp, VinodhamColors.Border, RoundedCornerShape(12.dp)),
+                    .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center,
             ) {
                 val bitmap = logo
@@ -526,7 +531,7 @@ internal fun ChannelCard(channel: LiveChannel, modifier: Modifier = Modifier, on
                     Image(
                         bitmap.asImageBitmap(),
                         contentDescription = null,
-                        modifier = Modifier.fillMaxSize().padding(4.dp),
+                        modifier = Modifier.fillMaxSize().padding(6.dp),
                         contentScale = ContentScale.Fit,
                     )
                 } else {
