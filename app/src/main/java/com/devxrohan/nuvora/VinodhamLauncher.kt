@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun VinodhamLauncher(
@@ -39,8 +40,12 @@ internal fun VinodhamLauncher(
     val context = LocalContext.current
     val first = remember { FocusRequester() }
     val remote = usesTelevisionLayout()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val onlyLanguages = VinodhamAccess.catalog.onlyLanguages
 
+    var update by remember { androidx.compose.runtime.mutableStateOf<VinodhamUpdateInfo?>(null) }
+    LaunchedEffect(Unit) { update = runCatching { VinodhamUpdate.check(context) }.getOrNull() }
+    update?.let { VinodhamUpdateDialog(it) { update = null } }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
     // Picks up playlists and repositories the admin changed since sign-in.
     LaunchedEffect(Unit) { VinodhamAccess.refresh(context) }
@@ -114,6 +119,12 @@ internal fun VinodhamLauncher(
                     }
                 }
                 Spacer(Modifier.weight(1f))
+                LauncherActionPill("Check update", null) {
+                    scope.launch {
+                        update = runCatching { VinodhamUpdate.check(context) }.getOrNull()
+                        if (update == null) android.widget.Toast.makeText(context, "You have the latest version.", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
                 LauncherActionPill("Settings", R.drawable.ic_nav_settings_gear, openSettings)
                 LauncherActionPill("Switch PIN", R.drawable.ic_action_pin) { VinodhamAccess.signOut(context) }
             }

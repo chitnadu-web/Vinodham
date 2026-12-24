@@ -61,7 +61,7 @@ android {
         applicationId = "com.vinodham.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
+        versionCode = 100 + (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0)
         versionName = "1.0.3"
         buildConfigField("boolean", "PLAYER_DEBUG_COLORS", debugColors.get().toString())
         buildConfigField("boolean", "UPDATE_PREVIEW", "false")

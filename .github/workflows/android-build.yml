@@ -4,7 +4,7 @@ on:
     branches: [feature/**]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 concurrency:
   group: vinodham-build-${{ github.ref }}
   cancel-in-progress: true
@@ -61,3 +61,16 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           compression-level: 0
+      - name: Publish APK as a GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          code=$((100 + GITHUB_RUN_NUMBER))
+          apk=$(ls app/build/outputs/apk/debug/*arm64*.apk | head -n1)
+          cp "$apk" Vinodham.apk
+          gh release create "build-$code" Vinodham.apk --target "$GITHUB_SHA" \
+            --title "Vinodham build $code" --notes "Version code $code" --prerelease
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/build-$code/Vinodham.apk"
+          echo "### Publish in the admin portal" >> "$GITHUB_STEP_SUMMARY"
+          echo "Version code: **$code**" >> "$GITHUB_STEP_SUMMARY"
+          echo "APK URL: $url" >> "$GITHUB_STEP_SUMMARY"

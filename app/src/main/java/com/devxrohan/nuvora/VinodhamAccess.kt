@@ -81,6 +81,9 @@ internal object VinodhamAccess {
         }
     }
 
+    /** The latest published app version, or null when it can't be read. */
+    suspend fun latestVersion(): JSONObject? = try { rpc("vin_get_app_version", JSONObject()) } catch (_: Exception) { null }
+
     private fun parseCatalog(json: JSONObject): Catalog {
         fun <T> JSONArray?.mapObjects(block: (JSONObject) -> T): List<T> =
             if (this == null) emptyList() else (0 until length()).map { block(getJSONObject(it)) }
