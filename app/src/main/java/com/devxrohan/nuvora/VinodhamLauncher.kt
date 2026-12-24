@@ -116,16 +116,6 @@ internal fun VinodhamLauncher(
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false },
                         containerColor = VinodhamColors.SurfaceElevated) {
                         DropdownMenuItem(
-                            text = { Text("Check for update", color = VinodhamColors.TextPrimary) },
-                            onClick = {
-                                menuOpen = false
-                                scope.launch {
-                                    update = runCatching { VinodhamUpdate.check(context) }.getOrNull()
-                                    if (update == null) android.widget.Toast.makeText(context, "You have the latest version.", android.widget.Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                        )
-                        DropdownMenuItem(
                             text = { Text("Switch PIN", color = VinodhamColors.TextPrimary) },
                             onClick = { menuOpen = false; VinodhamAccess.signOut(context) },
                         )

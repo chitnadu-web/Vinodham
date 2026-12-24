@@ -250,20 +250,7 @@ internal fun SettingsScreen(
             }
             if (page == SettingsPage.General) item {
                 SettingsGroup(appStringResource(R.string.nuvora_about)) {
-                    SettingsTile(appStringResource(R.string.update_check), appStringResource(R.string.app_text_check_the_release_feed)) { sheet = "appUpdate" }
-                    HorizontalDivider()
-                    SettingsSwitchRow(appStringResource(R.string.update_notify_automatically), settings.notifyAppUpdates,
-                        repository::setNotifyAppUpdates)
-                    HorizontalDivider()
-                    SettingsTile(appStringResource(R.string.update_notifications_settings), "") {
-                        try {
-                            context.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName))
-                        } catch (_: android.content.ActivityNotFoundException) {
-                            android.widget.Toast.makeText(context, R.string.update_notification_settings_unavailable,
-                                android.widget.Toast.LENGTH_SHORT).show()
-                        }
-                    }
+                    SettingsTile("Check for updates", "Compare this app with the latest published version") { sheet = "appUpdate" }
                     HorizontalDivider()
                     val version = remember(context) {
                         runCatching {
@@ -273,8 +260,11 @@ internal fun SettingsScreen(
                             "$name +$build"
                         }.getOrNull()
                     }
-                    ListItem(headlineContent = { Text(appStringResource(R.string.ui_extension_version)) },
+                    ListItem(headlineContent = { Text("Version") },
                         supportingContent = { Text(version ?: "Unknown") })
+                    HorizontalDivider()
+                    ListItem(headlineContent = { Text("Package") },
+                        supportingContent = { Text(context.packageName) })
                 }
             }
         }
@@ -312,7 +302,7 @@ internal fun SettingsScreen(
         )
         "browseLayout" -> ChoiceDialog(appStringResource(R.string.ui_app_layout), BrowseLayout.entries.map { it.name to appStringResource(it.labelResource) },
             settings.browseLayout.name, ::close) { repository.setBrowseLayout(BrowseLayout.valueOf(it)) }
-        "appUpdate" -> AppUpdateDialog(AppUpdates.repository, close = ::close)
+        "appUpdate" -> VinodhamUpdateStatusDialog(::close)
         "dns" -> DnsSettingsDialog(settings.dns, ::close, repository::setDns)
         "clearArtwork" -> AlertDialog(
             onDismissRequest = ::close,

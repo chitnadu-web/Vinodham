@@ -44,12 +44,20 @@ internal object VinodhamUpdate {
     }.getOrDefault(0L)
 
     /** The published release when it is newer than the installed app, otherwise null. */
-    suspend fun check(context: Context): VinodhamUpdateInfo? {
+    suspend fun latest(): VinodhamUpdateInfo? {
         val json = VinodhamAccess.latestVersion() ?: return null
-        val info = VinodhamUpdateInfo(
+        return VinodhamUpdateInfo(
             json.optLong("version_code"), json.optString("version_name"),
             json.optString("download_url"), json.optString("notes"),
         )
+    }
+
+    fun installedName(context: Context): String = runCatching {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName
+    }.getOrNull().orEmpty().ifBlank { "Unknown" }
+
+    suspend fun check(context: Context): VinodhamUpdateInfo? {
+        val info = latest() ?: return null
         return info.takeIf { it.url.startsWith("https://") && it.code > installedCode(context) }
     }
 
@@ -161,5 +169,71 @@ internal fun VinodhamUpdateDialog(info: VinodhamUpdateInfo, onDismiss: () -> Uni
         dismissButton = {
             TextButton(onClick = onDismiss, enabled = progress == null) { Text("Later", color = VinodhamColors.TextMuted) }
         },
+    )
+}
+
+/** Settings → About: shows the installed and published versions and offers the update when there is one. */
+@Composable
+internal fun VinodhamUpdateStatusDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var loading by remember { mutableStateOf(true) }
+    var latest by remember { mutableStateOf<VinodhamUpdateInfo?>(null) }
+    var progress by remember { mutableStateOf<Float?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
+    val installed = remember { VinodhamUpdate.installedCode(context) }
+    val installedName = remember { VinodhamUpdate.installedName(context) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        latest = runCatching { VinodhamUpdate.latest() }.getOrNull()
+        loading = false
+    }
+    val newer = latest?.let { it.code > installed && it.url.startsWith("https://") } == true
+
+    AlertDialog(
+        onDismissRequest = { if (progress == null) onDismiss() },
+        containerColor = VinodhamColors.SurfaceElevated,
+        title = { Text("App updates", color = VinodhamColors.TextPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Installed: $installedName (build $installed)", color = VinodhamColors.TextPrimary, style = MaterialTheme.typography.bodyMedium)
+                when {
+                    loading -> Text("Checking for updates…", color = VinodhamColors.TextMuted, style = MaterialTheme.typography.bodyMedium)
+                    latest == null -> Text("Could not reach the update server. Check your connection and try again.", color = VinodhamColors.CrimsonBright, style = MaterialTheme.typography.bodyMedium)
+                    else -> {
+                        val info = latest!!
+                        Text("Latest: ${info.name} (build ${info.code})", color = VinodhamColors.TextPrimary, style = MaterialTheme.typography.bodyMedium)
+                        Text(if (newer) "A new version is available." else "You have the latest version.",
+                            color = if (newer) VinodhamColors.AmberSoft else VinodhamColors.TextMuted, style = MaterialTheme.typography.bodyMedium)
+                        if (newer && info.notes.isNotBlank()) Text(info.notes, color = VinodhamColors.TextMuted, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                progress?.let {
+                    LinearProgressIndicator(progress = { it }, modifier = Modifier.fillMaxWidth(), color = VinodhamColors.Crimson)
+                    Text("Downloading… ${(it * 100).toInt()}%", color = VinodhamColors.TextMuted, style = MaterialTheme.typography.bodySmall)
+                }
+                message?.let { Text(it, color = VinodhamColors.AmberSoft, style = MaterialTheme.typography.bodySmall) }
+            }
+        },
+        confirmButton = {
+            if (newer) TextButton(enabled = progress == null, onClick = {
+                val info = latest ?: return@TextButton
+                message = null
+                progress = 0f
+                scope.launch {
+                    try {
+                        val apk = VinodhamUpdate.download(context, info) { progress = it }
+                        progress = null
+                        if (!VinodhamUpdate.canInstall(context)) {
+                            message = "Allow Vinodham to install apps, then press Update again."
+                            context.startActivity(VinodhamUpdate.permissionIntent(context))
+                        } else context.startActivity(VinodhamUpdate.installIntent(context, apk))
+                    } catch (e: Exception) {
+                        progress = null
+                        message = "Download failed. Try again."
+                    }
+                }
+            }) { Text("Update", color = VinodhamColors.Crimson) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = progress == null) { Text("Close", color = VinodhamColors.TextMuted) } },
     )
 }
