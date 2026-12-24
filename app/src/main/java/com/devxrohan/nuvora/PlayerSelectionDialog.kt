@@ -73,7 +73,7 @@ internal fun PlayerSelectionDialog(
                             modifier = Modifier.focusRequester(settingsBackFocus), onClick = ::closeSettings)
                         Text(appStringResource(R.string.app_text_subtitle_settings), style = MaterialTheme.typography.titleLarge, color = VinodhamColors.TextPrimary)
                     }
-                    HorizontalDivider(color = VinodhamColors.Divider)
+                    HorizontalDivider(color = VinodhamColors.Border)
                     subtitleSettings(Modifier.fillMaxWidth().heightIn(max = if (remote) 340.dp else 220.dp))
                 }
             }

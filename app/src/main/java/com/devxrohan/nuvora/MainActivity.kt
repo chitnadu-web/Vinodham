@@ -352,6 +352,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
     val providerRecovery = rememberStartupRecovery(providers, StartupJob.Providers, enabled = selected != null) {
         providers.restore()
     }
+    val appContext = LocalContext.current
     val assignedRepositories = VinodhamAccess.catalog.repos.groupBy { it.url }
         .mapValues { (_, rows) -> rows.flatMap { it.plugins.keys }.toSet() }
     val signedIn = VinodhamAccess.signedIn
@@ -363,7 +364,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
             val failures = providers.syncAssignedRepositories(assignedRepositories)
             failures.forEach { android.util.Log.w("Vinodham", it) }
             VinodhamAccess.reportProviders(
-                context,
+                appContext,
                 providers.installed.value.map { it.metadata.internalName to it.metadata.name },
             )
             VinodhamAccess.contentStatus = if (failures.isEmpty()) "" else "Some content could not be set up. It will be retried."
@@ -601,7 +602,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
         if (cloudTitle != null) {
             val item = cloudTitle.watchlistItem().copy(
                 kind = MediaKind.livestream,
-                poster = channel.logo.ifBlank { cloudTitle.poster },
+                posterUrl = channel.logo.ifBlank { cloudTitle.poster.orEmpty() },
             )
             quickPlayFrom(item, returnToDetail = null) {
                 playProviderTitle(cloudTitle, null)?.copy(skipFindingScreen = true)

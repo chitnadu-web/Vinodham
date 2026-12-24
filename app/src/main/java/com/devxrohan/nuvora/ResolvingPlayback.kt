@@ -357,8 +357,8 @@ internal fun ResolvingPlayback(request: PendingPlayback, artwork: TmdbService, s
 internal fun PlaybackFindingScreen(item: MediaItem, artwork: TmdbService,
     content: @Composable ColumnScope.() -> Unit = { PlaybackFindingProgress(isLive = item.kind == MediaKind.livestream) },
 ) {
-    val logo by produceState<android.graphics.Bitmap?>(null, item.logoUrl, item.poster) {
-        value = (item.logoUrl ?: item.poster.takeIf { item.kind == MediaKind.livestream })?.let { artwork.artwork(it, wide = true) }
+    val logo by produceState<android.graphics.Bitmap?>(null, item.logoUrl, item.posterUrl) {
+        value = (item.logoUrl ?: item.posterUrl.takeIf { item.kind == MediaKind.livestream && it.isNotBlank() })?.let { artwork.artwork(it, wide = true) }
     }
     Box(
         Modifier
