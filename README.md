@@ -1,54 +1,80 @@
+<!-- Vinodham project README -->
+
 <p align="center">
-  <img src="app/src/main/res/drawable-xxxhdpi/nuvora_brand_mark.png" width="88" alt="Nuvora app icon">
+  <img src="docs/assets/vinodham-logo.jpg" width="180" alt="Vinodham logo">
 </p>
 
 <h1 align="center">Vinodham</h1>
 
-<p align="center">A native media center for Android and Android TV.</p>
-
 <p align="center">
-  <a href="https://devxrohan.github.io/Nuvora/">Download</a> ·
-  <a href="https://github.com/devxrohan/Nuvora/releases">Releases</a> ·
-  <a href="#features">Features</a> ·
-  <a href="#getting-started">Getting started</a> ·
-  <a href="#build-from-source">Build from source</a> ·
-  <a href="#supported-languages">Languages</a> ·
-  <a href="#contributing">Contributing</a> ·
-  <a href="#special-thanks">Special thanks</a>
+  <strong>Your entertainment, all in one place.</strong><br>
+  A native media experience for Android phones, tablets and Android TV.
 </p>
 
-## About
+<p align="center">
+  <a href="https://github.com/chitnadu-web/Vinodham/releases">Download APK</a> ·
+  <a href="https://github.com/chitnadu-web/Vinodham/releases">Releases</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#installation">Installation</a> ·
+  <a href="#build-from-source">Build from source</a> ·
+  <a href="#contributing">Contributing</a>
+</p>
 
-Nuvora brings browsing, extension management, and playback together in one Android app. The mobile layout is designed for touch, and the TV layout puts remote navigation and clear focus states first.
+---
 
-Catalogs and playback sources come from the integrations you configure.
+## About Vinodham
+
+**Vinodham** is an Android media centre built to bring content discovery, provider integrations and video playback into one application. It supports both touch-based navigation on mobile devices and remote-friendly navigation on Android TV.
+
+Vinodham is designed around configurable content sources. What appears in the catalogue depends on the providers, extensions and add-ons you choose to configure.
 
 ## Features
 
 | Area | What you can do |
 | --- | --- |
-| **Home and Explore** | Choose a provider for Home, browse catalog rows in Explore, and open a full grid from any supported row. |
-| **Search** | Get title suggestions, revisit recent searches, and narrow results by provider and media type. |
-| **Library** | Save titles to your watchlist, resume from Continue Watching, and see progress on individual episodes. |
-| **Player** | Switch sources, audio tracks, and subtitles. Use touch controls on mobile and remote-friendly controls on TV. |
-| **Downloads** | Queue downloads on Android mobile and play saved files offline. |
-| **Extensions** | Manage CloudStream-compatible extensions, Nuvio plugins, and Stremio add-ons. Check for provider extension updates manually or let Nuvora check at startup. |
+| **Discover** | Browse provider-powered catalogues, explore content rows and open supported collections in a full grid. |
+| **Search** | Find titles, use suggestions, revisit recent searches and narrow results by provider or media type. |
+| **Your library** | Keep a watchlist, continue watching and track progress for individual episodes. |
+| **Video player** | Play supported sources, switch sources, and select available audio tracks and subtitles. |
+| **Downloads** | Queue supported downloads on Android mobile and play saved files offline. |
+| **Extensions and add-ons** | Manage supported CloudStream-compatible extensions, Nuvio plugins and Stremio add-ons. |
+| **Android TV** | Use remote-friendly navigation and clear focus states, designed for the television experience. |
+| **Languages** | Choose from 43 interface language options, including Telugu and other Indian and international languages. |
+
+## Screenshots
+
+Screenshots will be added here as the interface captures are prepared.
+
+## Installation
+
+1. Open the [Vinodham Releases page](https://github.com/chitnadu-web/Vinodham/releases).
+2. Choose a published build and download the APK asset.
+3. Install the APK on a compatible Android device. If Android asks, allow installation from the app you used to open the APK.
+4. Launch Vinodham and follow the first-run setup.
+
+**Compatibility:** Android 8.0 (API 26) or later, including compatible Android TV devices.
+
+> Release builds may be marked as pre-release. Review the release notes before installing and use builds from this repository only.
 
 ## Getting started
 
-The current builds require **Android 8.0 or later (API 26)** on phones, tablets, and compatible TVs. On first launch, choose your language and browse layout. Open **Settings** to manage integrations and playback preferences.
+On first launch, choose your preferred interface language and browsing layout. Open **Settings** to configure available integrations and playback preferences.
 
-On Fire TV, check the Fire OS version for your model. Fire OS 6 uses Android 7.1 (API 25), and Fire OS 7 uses Android 9 (API 28). [Amazon Fire OS version guide](https://developer.amazon.com/docs/fire-tv/fire-os-overview)
-
-Published signed APKs are listed in [GitHub Releases](https://github.com/devxrohan/Nuvora/releases).
-
-Open **Settings → About → Check for updates** to see what's available.
+Your catalogue depends on the content sources you configure. Provider availability, source quality and playback compatibility can vary.
 
 ## Build from source
 
-Use JDK 17 or newer and install Android SDK Platform 37, the Android NDK, and CMake. The project includes the Gradle Wrapper.
+### Requirements
 
-**Windows**
+- JDK 17 or newer
+- Android SDK Platform 37
+- Android NDK
+- CMake
+- The Android SDK build tools required by the Gradle build
+
+The repository includes the Gradle Wrapper.
+
+**Windows (PowerShell)**
 
 ```powershell
 .\gradlew.bat :app:assembleDebug
@@ -60,83 +86,51 @@ Use JDK 17 or newer and install Android SDK Platform 37, the Android NDK, and CM
 ./gradlew :app:assembleDebug
 ```
 
-Gradle writes the architecture-specific debug APKs to `app/build/outputs/apk/debug/`. Keep any local API configuration in the ignored `local.properties` file.
+Debug APKs are generated under:
+
+```
+app/build/outputs/apk/debug/
+```
+
+Keep local configuration and credentials in the ignored `local.properties` file. Do not commit API keys, signing credentials or other secrets.
 
 ## Supported languages
 
-Nuvora offers **43 interface language options**. The table measures coverage against the **382 translatable English string and plural resources** in this checkout. A resource counts toward a locale when its locale file supplies a nonempty value that differs from English. Shared wording, inherited translations, and text defined directly in code are outside this measure.
-
-<details>
-<summary>View translation coverage by language</summary>
-
-| Language | Locale | Localized resources | Coverage |
-| --- | --- | ---: | ---: |
-| English | en | 382/382 | 100.0% |
-| Arabic | ar | 172/382 | 45.0% |
-| Arabic (Levantine) | ar-apc | 172/382 | 45.0% |
-| Assamese | as | 168/382 | 44.0% |
-| Azerbaijani | az | 150/382 | 39.3% |
-| Belarusian | be | 168/382 | 44.0% |
-| Bengali | bn | 157/382 | 41.1% |
-| Bulgarian | bg | 169/382 | 44.2% |
-| Chinese (Simplified) | zh | 169/382 | 44.2% |
-| Chinese (Traditional) | zh-Hant | 170/382 | 44.5% |
-| Croatian | hr | 163/382 | 42.7% |
-| Czech | cs | 163/382 | 42.7% |
-| Dutch | nl | 144/382 | 37.7% |
-| French | fr | 208/382 | 54.5% |
-| German | de | 156/382 | 40.8% |
-| Greek | el | 163/382 | 42.7% |
-| Gujarati | gu | 140/382 | 36.6% |
-| Hebrew | he | 158/382 | 41.4% |
-| Hindi | hi | 323/382 | 84.6% |
-| Hungarian | hu | 163/382 | 42.7% |
-| Indonesian | id | 157/382 | 41.1% |
-| Italian | it | 156/382 | 40.8% |
-| Japanese | ja | 168/382 | 44.0% |
-| Kannada | kn | 158/382 | 41.4% |
-| Korean | ko | 170/382 | 44.5% |
-| Latvian | lv | 160/382 | 41.9% |
-| Macedonian | mk | 170/382 | 44.5% |
-| Malayalam | ml | 157/382 | 41.1% |
-| Marathi | mr | 139/382 | 36.4% |
-| Polish | pl | 163/382 | 42.7% |
-| Portuguese | pt | 157/382 | 41.1% |
-| Portuguese (Brazil) | pt-BR | 157/382 | 41.1% |
-| Punjabi | pa | 139/382 | 36.4% |
-| Romanian | ro | 156/382 | 40.8% |
-| Russian | ru | 171/382 | 44.8% |
-| Spanish | es | 215/382 | 56.3% |
-| Swedish | sv | 160/382 | 41.9% |
-| Tamil | ta | 169/382 | 44.2% |
-| Telugu | te | 139/382 | 36.4% |
-| Turkish | tr | 167/382 | 43.7% |
-| Ukrainian | uk | 170/382 | 44.5% |
-| Urdu | ur | 165/382 | 43.2% |
-| Vietnamese | vi | 163/382 | 42.7% |
-
-</details>
+Vinodham provides **43 interface language options**. Translation completeness can differ by language and may change as contributions are made.
 
 ## Contributing
 
-- Open an issue to discuss a new feature or a substantial behavior change.
-- Work on a branch and open a focused pull request against `main`. Describe the change, its motivation, and how you tested it.
-- Build the app with the Gradle Wrapper before submitting changes that affect the app. Keep local configuration and credentials outside commits.
-- For interface changes, include before-and-after screenshots. Check touch navigation on mobile and D-pad focus on TV when the change affects both layouts.
-- For translations, edit the relevant locale under `app/src/main/res` and preserve formatting placeholders and plural quantities.
+Contributions, bug reports and thoughtful suggestions are welcome.
 
-## Feedback
+- Open an issue to discuss bugs, feature ideas or substantial behaviour changes.
+- Work on a separate branch and submit a focused pull request against `main`.
+- Explain the motivation, describe the changes and include the steps used to test them.
+- For UI changes, include before-and-after screenshots where possible.
+- Check touch navigation on mobile and D-pad focus/navigation on Android TV when a change affects both layouts.
+- For translations, update the appropriate locale resources and preserve formatting placeholders and plural quantities.
 
-When reporting a bug, include the Nuvora version, device model, Android version, active layout, and steps to reproduce it. [Open an issue](https://github.com/devxrohan/Nuvora/issues/new)
+## Reporting an issue
 
-## Special thanks
+When reporting a bug, include:
 
-**Nuvora would not exist without CloudStream, Nuvio, and Stremio.** Their maintainers and contributors made extensible media apps easier to build. Thank you for the work that made this project possible.
+- Vinodham version or build number
+- Device model and Android version
+- Whether you are using the mobile or TV layout
+- Steps to reproduce the issue
+- Relevant logs or screenshots, after removing personal information and secrets
 
-- **CloudStream** for the extension APIs and the foundation for provider compatibility. [CloudStream project](https://github.com/recloudstream/cloudstream)
-- **Nuvio** for the plugin ecosystem and the work behind its Android integrations. [Nuvio project](https://github.com/NuvioMedia/NuvioTV)
-- **Stremio** for the add-on protocol and the public documentation that makes integrations possible. [Stremio Addon SDK](https://github.com/Stremio/stremio-addon-sdk)
+[Open a GitHub issue](https://github.com/chitnadu-web/Vinodham/issues/new).
 
-## License
+## Acknowledgements
 
-Nuvora is licensed under the GNU General Public License v3. See [LICENSE](LICENSE).
+Vinodham builds on the work of open-source projects and their communities. Special thanks to the maintainers and contributors behind:
+
+- [CloudStream](https://github.com/recloudstream/cloudstream) — provider and extension ecosystem.
+- [Nuvio](https://github.com/NuvioMedia/NuvioTV) — plugin ecosystem and Android integrations.
+- [Stremio](https://github.com/Stremio/stremio-addon-sdk) — add-on protocol and developer resources.
+
+Please review each project's own licence and terms when using its software or integrations.
+
+## Licence
+
+Vinodham is licensed under the **GNU General Public License v3.0**. See the [LICENSE](LICENSE) file for details.
