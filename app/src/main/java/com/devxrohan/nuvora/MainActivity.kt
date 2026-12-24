@@ -1036,7 +1036,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
     val navigationPage = if (previewEnabled && page == Destination.Explore) Destination.Home else page
     val primary = listOf(Destination.Launcher, Destination.Search, Destination.Settings)
     val fullScreen = page == Destination.Launcher
-    var showSeries by rememberSaveable { mutableStateOf(false) }
+    val showSeries = false
     var searchFromHome by rememberSaveable { mutableStateOf(false) }
     var searchFocusRequest by remember { mutableIntStateOf(0) }
     var focusHomeSearchButton by remember { mutableStateOf(false) }
@@ -1257,7 +1257,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                                         }
                                     }
                                 }
-                                Destination.Launcher -> VinodhamLauncher(openLive = { page = Destination.LiveTv }, openMovies = { showSeries = false; page = Destination.Home }, openSeries = { showSeries = true; page = Destination.Home }, openSettings = { page = Destination.Settings })
+                                Destination.Launcher -> VinodhamLauncher(openLive = { page = Destination.LiveTv }, openMovies = { page = Destination.Home }, openSettings = { page = Destination.Settings })
                                 Destination.LiveTv -> routeState.SaveableStateProvider(page.name) {
                                     LiveTvScreen(providers, providerCatalog, ::playChannel)
                                 }

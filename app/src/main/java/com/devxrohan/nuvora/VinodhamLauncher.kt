@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.sp
 internal fun VinodhamLauncher(
     openLive: () -> Unit,
     openMovies: () -> Unit,
-    openSeries: () -> Unit,
     openSettings: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -128,7 +127,7 @@ internal fun VinodhamLauncher(
                     color = VinodhamColors.TextPrimary,
                 )
                 Text(
-                    "Choose Live TV, Movies, or Series to begin.",
+                    "Choose Live TV or Movies to begin.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = VinodhamColors.TextMuted,
                 )
@@ -187,16 +186,6 @@ internal fun VinodhamLauncher(
                             onClick = openMovies,
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                         )
-                        LauncherCard(
-                            title = "Series",
-                            subtitle = "Shows, dramas & episodes",
-                            badge = "NEW",
-                            iconRes = R.drawable.ic_launcher_series,
-                            accent = Color(0xFFB388FF),
-                            gradient = listOf(Color(0xFF23163B), Color(0xFF161326), Color(0xFF13131B)),
-                            onClick = openSeries,
-                            modifier = Modifier.weight(1f).fillMaxHeight(),
-                        )
                     }
                 } else {
                     Column(
@@ -221,16 +210,6 @@ internal fun VinodhamLauncher(
                             accent = VinodhamColors.Amber,
                             gradient = listOf(Color(0xFF3A2509), Color(0xFF1C1612), Color(0xFF13131B)),
                             onClick = openMovies,
-                            modifier = Modifier.fillMaxWidth().height(150.dp),
-                        )
-                        LauncherCard(
-                            title = "Series",
-                            subtitle = "Shows, dramas & episodes",
-                            badge = "NEW",
-                            iconRes = R.drawable.ic_launcher_series,
-                            accent = Color(0xFFB388FF),
-                            gradient = listOf(Color(0xFF23163B), Color(0xFF161326), Color(0xFF13131B)),
-                            onClick = openSeries,
                             modifier = Modifier.fillMaxWidth().height(150.dp),
                         )
                     }

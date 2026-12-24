@@ -39,8 +39,6 @@ internal enum class ContentArea(val label: String) {
     companion object {
         fun of(kind: MediaKind, type: String?): ContentArea = when {
             kind == MediaKind.livestream -> Live
-            kind == MediaKind.series -> Series
-            kind == MediaKind.anime && type?.contains("movie", ignoreCase = true) != true -> Series
             else -> Movies
         }
     }
@@ -113,7 +111,7 @@ internal fun rememberContentRows(store: ProviderRepository, catalog: ProviderCat
         installed.associate { plugin ->
             val internal = plugin.metadata.internalName
             val allowed = allowedProviderSet.isEmpty() || internal.lowercase() in allowedProviderSet
-            val areas = if (allowed) repos.flatMap { it.plugins[internal].orEmpty() }.toSet() else emptySet()
+            val areas = if (allowed) repos.flatMap { it.plugins[internal].orEmpty() }.map { if (it == ContentArea.Series) ContentArea.Movies else it }.toSet() else emptySet()
             plugin.file to areas
         }
     }
