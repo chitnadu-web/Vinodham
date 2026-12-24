@@ -2,7 +2,7 @@
   <img src="app/src/main/res/drawable-xxxhdpi/nuvora_brand_mark.png" width="88" alt="Nuvora app icon">
 </p>
 
-<h1 align="center">Nuvora</h1>
+<h1 align="center">Vinodham</h1>
 
 <p align="center">A native media center for Android and Android TV.</p>
 
