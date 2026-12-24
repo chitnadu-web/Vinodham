@@ -7,7 +7,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <application android:name="dev.devxrohan.cs3engine.android.ExtensionHostApplication" android:label="@string/app_name" android:icon="@mipmap/nuvora_launcher" android:roundIcon="@mipmap/nuvora_launcher" android:banner="@drawable/nuvora_banner" android:theme="@style/Nuvora.Window" android:networkSecurityConfig="@xml/nuvora_network_security">
+    <application android:name="dev.devxrohan.cs3engine.android.ExtensionHostApplication" android:allowBackup="false" android:label="@string/app_name" android:icon="@mipmap/nuvora_launcher" android:roundIcon="@mipmap/nuvora_launcher" android:banner="@drawable/nuvora_banner" android:theme="@style/Nuvora.Window" android:networkSecurityConfig="@xml/nuvora_network_security">
         <provider
             android:name=".PlaybackFileProvider"
             android:authorities="${applicationId}.playbackfiles"
@@ -29,7 +29,7 @@
         <service android:name=".TorrentEngineService" android:exported="false" android:process=":torrent" />
         <receiver android:name=".DownloadActionReceiver" android:exported="false" />
         <service android:name=".VideoDownloadJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
-        <activity android:name=".MainActivity" android:exported="true"
+        <activity android:name=".MainActivity" android:exported="false"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|density|uiMode"
             android:supportsPictureInPicture="true" android:resizeableActivity="true" />
         <activity android:name=".SplashActivity" android:exported="true" android:theme="@style/Nuvora.Splash">

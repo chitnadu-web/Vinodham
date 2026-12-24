@@ -67,22 +67,27 @@ internal object VinodhamUpdate {
             folder.listFiles()?.forEach { it.delete() }
             val target = File(folder, "vinodham-${info.code}.apk")
             val partial = File(folder, "download.part")
+            val maxBytes = 256L * 1024 * 1024
+            if (!info.url.startsWith("https://")) throw IOException("Insecure update URL")
             var connection = URL(info.url).openConnection() as HttpURLConnection
             try {
                 connection.connectTimeout = 15000
                 connection.readTimeout = 30000
-                connection.instanceFollowRedirects = true
-                // GitHub release links redirect across hosts, which HttpURLConnection will not follow by itself.
+                connection.instanceFollowRedirects = false
+                // GitHub release links redirect across hosts; follow manually while requiring HTTPS on every hop.
                 var hops = 0
                 while (connection.responseCode in 301..308 && hops++ < 5) {
                     val next = connection.getHeaderField("Location") ?: break
+                    if (!next.startsWith("https://")) throw IOException("Insecure redirect")
                     connection.disconnect()
                     connection = URL(next).openConnection() as HttpURLConnection
                     connection.connectTimeout = 15000
                     connection.readTimeout = 30000
+                    connection.instanceFollowRedirects = false
                 }
                 if (connection.responseCode !in 200..299) throw IOException("HTTP ${connection.responseCode}")
                 val total = connection.contentLengthLong
+                if (total > maxBytes) throw IOException("Update file is too large")
                 connection.inputStream.use { input ->
                     partial.outputStream().use { output ->
                         val buffer = ByteArray(64 * 1024)
@@ -90,8 +95,9 @@ internal object VinodhamUpdate {
                         while (true) {
                             val count = input.read(buffer)
                             if (count < 0) break
-                            output.write(buffer, 0, count)
                             written += count
+                            if (written > maxBytes) throw IOException("Update file is too large")
+                            output.write(buffer, 0, count)
                             if (total > 0) onProgress((written.toFloat() / total).coerceIn(0f, 1f))
                         }
                         if (written == 0L || total > 0 && written != total) throw IOException("Incomplete download")
