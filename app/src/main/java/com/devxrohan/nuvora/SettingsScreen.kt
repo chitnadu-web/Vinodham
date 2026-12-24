@@ -125,7 +125,7 @@ internal fun SettingsScreen(
                 }
                 item {
                     SettingsGroup(appStringResource(R.string.nuvora_appdata)) {
-                        SettingsTile(appStringResource(R.string.app_text_clear_image_and_video_cache), android.text.format.Formatter.formatShortFileSize(context, cacheBytes.toLong())) {
+                        SettingsTile("Clear cache", android.text.format.Formatter.formatShortFileSize(context, cacheBytes.toLong())) {
                             sheet = "clearArtwork"
                         }
                     }
@@ -133,8 +133,6 @@ internal fun SettingsScreen(
                 item {
                     SettingsGroup(appStringResource(R.string.nuvora_player)) {
                         SettingsTile(appStringResource(R.string.nuvora_player), appStringResource(R.string.app_text_gestures_decoding_quality), openPlayer)
-                        HorizontalDivider()
-                        SettingsSwitchRow(appStringResource(R.string.ui_automatic_plugin_updates), settings.autoUpdateExtensions, repository::setAutoUpdateExtensions)
                         HorizontalDivider()
                         SettingsTile(appStringResource(R.string.ui_dns_pref), if (settings.dns.enabled) settings.dns.provider.label else "Use Android DNS") {
                             sheet = "dns"
@@ -250,21 +248,18 @@ internal fun SettingsScreen(
             }
             if (page == SettingsPage.General) item {
                 SettingsGroup(appStringResource(R.string.nuvora_about)) {
-                    SettingsTile("Check for updates", "Compare this app with the latest published version") { sheet = "appUpdate" }
+                    SettingsTile("Check for updates", "Compare with the latest published version") { sheet = "appUpdate" }
                     HorizontalDivider()
                     val version = remember(context) {
                         runCatching {
                             val info = context.packageManager.getPackageInfo(context.packageName, 0)
                             val name = info.versionName ?: return@runCatching null
                             val build = androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info)
-                            "$name +$build"
+                            "$name (Build $build)"
                         }.getOrNull()
                     }
                     ListItem(headlineContent = { Text("Version") },
                         supportingContent = { Text(version ?: "Unknown") })
-                    HorizontalDivider()
-                    ListItem(headlineContent = { Text("Package") },
-                        supportingContent = { Text(context.packageName) })
                 }
             }
         }
@@ -497,12 +492,11 @@ internal fun SettingsGroup(title: String, content: @Composable ColumnScope.() ->
 @Composable
 internal fun SettingsGroupHeading(title: String) {
     Text(
-        title.uppercase(),
+        title,
         Modifier.padding(horizontal = 4.dp),
-        color = VinodhamColors.AmberSoft,
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-        letterSpacing = androidx.compose.ui.unit.TextUnit(0.9f, androidx.compose.ui.unit.TextUnitType.Sp),
+        color = VinodhamColors.TextMuted,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
     )
 }
 

@@ -95,12 +95,7 @@ internal fun PinGate(content: @Composable () -> Unit) {
     Box(
         Modifier
             .fillMaxSize()
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(Color(0x38E50914), Color(0x16F5A623), VinodhamColors.Background),
-                    radius = 950f,
-                ),
-            )
+            .background(VinodhamColors.Background)
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown || checking) return@onPreviewKeyEvent false
                 when (event.nativeKeyEvent.keyCode) {
@@ -130,50 +125,51 @@ internal fun PinGate(content: @Composable () -> Unit) {
                 .safeDrawingPadding()
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 20.dp),
+                .padding(horizontal = 24.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
             Surface(
-                shape = RoundedCornerShape(28.dp),
-                color = VinodhamColors.SurfaceCard.copy(alpha = 0.88f),
+                shape = RoundedCornerShape(16.dp),
+                color = VinodhamColors.SurfaceCard,
                 border = BorderStroke(1.dp, VinodhamColors.Border),
-                shadowElevation = 24.dp,
                 modifier = Modifier.widthIn(max = if (remote) 420.dp else 360.dp).fillMaxWidth(),
             ) {
                 Column(
-                    Modifier.padding(horizontal = if (remote) 32.dp else 24.dp, vertical = if (remote) 28.dp else 26.dp),
+                    Modifier.padding(horizontal = if (remote) 32.dp else 24.dp, vertical = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Image(
-                        painter = painterResource(R.drawable.vinodham_mark),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .border(1.dp, VinodhamColors.Amber.copy(alpha = 0.4f), RoundedCornerShape(14.dp)),
+                        painter = painterResource(R.drawable.vinodham_logo),
+                        contentDescription = "Vinodham",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.size(56.dp),
                     )
-                    Spacer(Modifier.height(12.dp))
-                    NuvoraWordmark(26.dp)
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(8.dp))
                     Text(
-                        "Enter Access PIN",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
+                        "Vinodham",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = VinodhamColors.TextPrimary,
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        "Enter access PIN",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Medium,
                         color = VinodhamColors.TextPrimary,
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Enter your 6-digit PIN to start watching.",
+                        "Enter your 6-digit PIN to watch",
                         color = VinodhamColors.TextMuted,
                         style = MaterialTheme.typography.bodyMedium,
                         textAlign = TextAlign.Center,
                     )
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(20.dp))
 
-                    // Animated PIN indicator slots.
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // PIN indicator slots on 4dp grid.
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         repeat(6) { index ->
                             val filled = index < pin.length
                             val active = index == pin.length && !checking
@@ -181,31 +177,31 @@ internal fun PinGate(content: @Composable () -> Unit) {
                                 targetValue = when {
                                     filled -> VinodhamColors.Crimson
                                     active -> VinodhamColors.SurfaceElevated
-                                    else -> VinodhamColors.SurfaceLow
+                                    else -> VinodhamColors.Surface
                                 },
-                                animationSpec = tween(160),
+                                animationSpec = tween(150),
                                 label = "pinSlotColor",
                             )
                             val borderColor by animateColorAsState(
                                 targetValue = when {
-                                    filled -> VinodhamColors.CrimsonBright
-                                    active -> VinodhamColors.Amber
+                                    filled -> VinodhamColors.Crimson
+                                    active -> VinodhamColors.TextPrimary.copy(alpha = 0.45f)
                                     else -> VinodhamColors.Border
                                 },
-                                animationSpec = tween(160),
+                                animationSpec = tween(150),
                                 label = "pinSlotBorder",
                             )
                             val size by animateDpAsState(
-                                targetValue = if (filled) 16.dp else 14.dp,
-                                animationSpec = tween(160),
+                                targetValue = if (filled) 12.dp else 8.dp,
+                                animationSpec = tween(150),
                                 label = "pinSlotSize",
                             )
                             Box(
                                 Modifier
-                                    .size(34.dp, 40.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (filled) VinodhamColors.Crimson.copy(alpha = 0.14f) else VinodhamColors.SurfaceLow)
-                                    .border(1.5.dp, borderColor, RoundedCornerShape(10.dp)),
+                                    .size(36.dp, 44.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(VinodhamColors.Surface)
+                                    .border(1.dp, borderColor, RoundedCornerShape(8.dp)),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Box(Modifier.size(size).background(dotColor, CircleShape))
@@ -214,24 +210,24 @@ internal fun PinGate(content: @Composable () -> Unit) {
                     }
 
                     Spacer(Modifier.height(12.dp))
-                    Box(Modifier.heightIn(min = 38.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Box(Modifier.heightIn(min = 36.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
                         when {
                             checking -> CircularProgressIndicator(
-                                Modifier.size(26.dp),
-                                color = VinodhamColors.Amber,
-                                strokeWidth = 2.5.dp,
+                                Modifier.size(24.dp),
+                                color = VinodhamColors.TextPrimary,
+                                strokeWidth = 2.dp,
                             )
                             message.isNotBlank() -> Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.32f)),
                             ) {
                                 Text(
                                     message,
-                                    color = Color(0xFFFF8A8A),
+                                    color = MaterialTheme.colorScheme.error,
                                     style = MaterialTheme.typography.bodySmall,
                                     textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                 )
                             }
                         }
@@ -246,31 +242,28 @@ internal fun PinGate(content: @Composable () -> Unit) {
                     )
                     rows.forEachIndexed { rowIndex, row ->
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                         ) {
                             row.forEachIndexed { column, key ->
                                 val isOk = key == "OK"
                                 val isBack = key == "⌫"
                                 val ready = pin.length == 6
-                                val shape = RoundedCornerShape(14.dp)
+                                val shape = RoundedCornerShape(8.dp)
                                 val bg = when {
                                     isOk && ready -> VinodhamColors.Crimson
-                                    isOk -> VinodhamColors.CrimsonDark.copy(alpha = 0.45f)
-                                    isBack -> VinodhamColors.SurfaceLow
+                                    isOk -> VinodhamColors.SurfaceElevated
+                                    isBack -> VinodhamColors.Surface
                                     else -> VinodhamColors.SurfaceElevated
                                 }
                                 val fg = when {
                                     isOk && ready -> Color.White
-                                    isOk -> Color.White.copy(alpha = 0.5f)
+                                    isOk -> VinodhamColors.TextMuted
                                     isBack -> VinodhamColors.TextMuted
                                     else -> VinodhamColors.TextPrimary
                                 }
-                                val border = when {
-                                    isOk && ready -> BorderStroke(1.dp, VinodhamColors.CrimsonBright)
-                                    else -> BorderStroke(1.dp, VinodhamColors.Border)
-                                }
-                                val base = Modifier.weight(1f).height(if (remote) 54.dp else 52.dp)
+                                val border = BorderStroke(1.dp, if (isOk && ready) VinodhamColors.Crimson else VinodhamColors.Border)
+                                val base = Modifier.weight(1f).height(if (remote) 52.dp else 48.dp)
                                 Surface(
                                     onClick = {
                                         when (key) {
@@ -291,7 +284,7 @@ internal fun PinGate(content: @Composable () -> Unit) {
                                         Text(
                                             key,
                                             style = if (isOk) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
-                                            fontWeight = if (isOk) FontWeight.Bold else FontWeight.SemiBold,
+                                            fontWeight = FontWeight.Medium,
                                         )
                                     }
                                 }

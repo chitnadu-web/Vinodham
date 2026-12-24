@@ -8,26 +8,28 @@
 <title>Vinodham Admin</title>
 <style>
   :root {
-    --bg: #0b0b0f;
-    --bg-elevated: #181823;
-    --card: #12121a;
-    --line: #272738;
-    --line-soft: #1f1f2d;
-    --text: #f5f5f7;
-    --muted: #9a9db2;
+    --bg-deep: #0f0f10;
+    --bg: #141415;
+    --card: #19191b;
+    --bg-elevated: #232325;
+    --line: rgba(237, 237, 237, 0.08);
+    --line-strong: rgba(237, 237, 237, 0.16);
+    --text: #ededed;
+    --text-secondary: #a1a1a6;
+    --muted: #85858b;
     --crimson: #e50914;
-    --crimson-hover: #f61f2a;
-    --amber: #f5a623;
-    --ok: #3fb950;
-    --warn: #d29922;
+    --crimson-hover: #c90812;
+    --ok: #4cc38a;
+    --bad: #e5484d;
   }
   * { box-sizing: border-box; }
   body {
     margin: 0;
     font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    background: radial-gradient(circle at top center, rgba(229, 9, 20, 0.12), transparent 420px), var(--bg);
+    background: var(--bg);
     color: var(--text);
     min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
   }
   header {
     position: sticky;
@@ -37,74 +39,71 @@
     gap: 12px;
     align-items: center;
     flex-wrap: wrap;
+    min-height: 60px;
     padding: 12px 24px;
-    background: rgba(11, 11, 15, 0.9);
-    backdrop-filter: blur(12px);
+    background: var(--bg-deep);
     border-bottom: 1px solid var(--line);
   }
   .brand {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     margin-right: 12px;
   }
   .brand-title {
-    font-size: 17px;
-    font-weight: 800;
-    letter-spacing: 1.5px;
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: 0;
     color: var(--text);
   }
   .brand-dot {
-    width: 7px;
-    height: 7px;
+    width: 6px;
+    height: 6px;
     border-radius: 50%;
     background: var(--crimson);
-    box-shadow: 0 0 8px var(--crimson);
   }
   .brand-tag {
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.8px;
-    text-transform: uppercase;
+    font-size: 12px;
+    font-weight: 500;
     padding: 2px 8px;
-    border-radius: 999px;
-    background: rgba(245, 166, 35, 0.14);
-    border: 1px solid rgba(245, 166, 35, 0.35);
-    color: var(--amber);
+    border-radius: 6px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--line);
+    color: var(--text-secondary);
   }
   nav#tabs {
     display: flex;
-    gap: 6px;
+    gap: 4px;
     flex-wrap: wrap;
   }
   main {
-    max-width: 1080px;
+    max-width: 1120px;
     margin: 0 auto;
-    padding: 24px 20px 64px;
+    padding: 24px 24px 64px;
   }
   .stats-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
     gap: 12px;
-    margin-bottom: 18px;
+    margin-bottom: 20px;
   }
   .stat-card {
     background: var(--card);
     border: 1px solid var(--line);
-    border-radius: 14px;
-    padding: 14px 16px;
+    border-radius: 12px;
+    padding: 16px 20px;
   }
   .stat-label {
-    font-size: 11px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.8px;
+    font-size: 12px;
+    font-weight: 400;
     color: var(--muted);
   }
   .stat-value {
-    font-size: 24px;
-    font-weight: 800;
-    margin-top: 4px;
+    font-size: 28px;
+    line-height: 1.1;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    margin-top: 8px;
     color: var(--text);
   }
   .card {
@@ -112,15 +111,14 @@
     border: 1px solid var(--line);
     border-radius: 16px;
     padding: 20px;
-    margin-bottom: 18px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+    margin-bottom: 20px;
   }
   .subpanel {
-    background: var(--bg-elevated);
-    border: 1px solid var(--line-soft);
+    background: var(--bg);
+    border: 1px solid var(--line);
     border-radius: 12px;
-    padding: 14px 16px;
-    margin-top: 14px;
+    padding: 16px;
+    margin-top: 16px;
   }
   .subpanel-head {
     display: flex;
@@ -128,84 +126,97 @@
     justify-content: space-between;
     gap: 8px;
     flex-wrap: wrap;
-    margin-bottom: 6px;
+    margin-bottom: 4px;
   }
   h2 {
-    font-size: 17px;
-    font-weight: 700;
+    font-size: 18px;
+    font-weight: 500;
     margin: 0 0 12px;
     color: var(--text);
   }
   h3 {
-    font-size: 13px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.7px;
-    color: var(--amber);
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--text);
     margin: 0;
   }
   input {
     font: inherit;
     color: var(--text);
-    background: var(--bg);
+    background: var(--bg-deep);
     border: 1px solid var(--line);
-    border-radius: 10px;
-    padding: 9px 12px;
+    border-radius: 8px;
+    padding: 8px 12px;
     outline: none;
-    transition: border-color 0.15s;
+    transition: border-color 0.15s ease-out;
   }
-  input:focus { border-color: var(--amber); }
+  input:focus { border-color: var(--line-strong); }
   input[readonly] { opacity: 0.72; cursor: default; }
   input[type=checkbox] {
-    width: 17px;
-    height: 17px;
+    width: 16px;
+    height: 16px;
     accent-color: var(--crimson);
     cursor: pointer;
   }
   label.field {
     display: flex;
     flex-direction: column;
-    gap: 5px;
-    color: var(--muted);
+    gap: 4px;
+    color: var(--text-secondary);
     font-size: 12px;
-    font-weight: 600;
-    flex: 1 1 190px;
+    font-weight: 400;
+    flex: 1 1 192px;
   }
   button {
     font: inherit;
-    font-weight: 600;
+    font-weight: 500;
     color: var(--text);
     background: var(--bg-elevated);
     border: 1px solid var(--line);
-    border-radius: 10px;
-    padding: 8px 14px;
+    border-radius: 8px;
+    padding: 8px 16px;
     cursor: pointer;
-    transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+    transition: background-color 0.15s ease-out, border-color 0.15s ease-out, opacity 0.15s ease-out;
   }
-  button:hover:not(:disabled) { border-color: #3d3d56; background: #212130; }
+  button:hover:not(:disabled) { border-color: var(--line-strong); background: #2a2a2e; }
+  button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
   button:disabled { opacity: 0.4; cursor: not-allowed; }
-  button.primary, button.tab.active {
+  button.primary {
     background: var(--crimson);
     border-color: var(--crimson);
     color: #fff;
   }
-  button.primary:hover:not(:disabled), button.tab.active:hover:not(:disabled) {
+  button.primary:hover:not(:disabled) {
     background: var(--crimson-hover);
     border-color: var(--crimson-hover);
   }
   button.tab {
-    border-radius: 999px;
-    padding: 7px 14px;
+    background: transparent;
+    border-color: transparent;
+    color: var(--text-secondary);
+    border-radius: 8px;
+    padding: 8px 12px;
     font-size: 13px;
   }
+  button.tab:hover:not(:disabled) {
+    color: var(--text);
+    background: var(--card);
+    border-color: var(--line);
+  }
+  button.tab.active {
+    background: var(--bg-elevated);
+    border-color: var(--line-strong);
+    color: var(--text);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
   button.danger {
-    color: #ff8a8a;
-    border-color: rgba(229, 9, 20, 0.35);
-    background: rgba(229, 9, 20, 0.08);
+    color: var(--bad);
+    border-color: rgba(229, 72, 77, 0.28);
+    background: rgba(229, 72, 77, 0.08);
   }
   button.danger:hover:not(:disabled) {
-    background: rgba(229, 9, 20, 0.18);
-    border-color: var(--crimson);
+    background: rgba(229, 72, 77, 0.16);
+    border-color: rgba(229, 72, 77, 0.5);
   }
   .row {
     display: flex;
@@ -216,19 +227,21 @@
   }
   .checks {
     display: flex;
-    gap: 8px 18px;
+    gap: 8px 12px;
     flex-wrap: wrap;
     margin-top: 8px;
   }
   .checks label {
     display: flex;
-    gap: 7px;
+    gap: 8px;
     align-items: center;
     cursor: pointer;
     padding: 4px 8px;
     border-radius: 8px;
-    background: rgba(255, 255, 255, 0.02);
-    border: 1px solid var(--line-soft);
+    background: var(--card);
+    border: 1px solid var(--line);
+    color: var(--text-secondary);
+    font-size: 13px;
   }
   .item {
     display: flex;
@@ -236,75 +249,76 @@
     align-items: center;
     justify-content: space-between;
     padding: 12px 0;
-    border-top: 1px solid var(--line-soft);
+    border-top: 1px solid var(--line);
   }
   .item:first-of-type { border-top: 0; padding-top: 4px; }
   .item > div:first-of-type { min-width: 0; overflow-wrap: anywhere; flex: 1; }
-  .item-actions { display: flex; gap: 6px; white-space: nowrap; flex-shrink: 0; }
+  .item-actions { display: flex; gap: 8px; white-space: nowrap; flex-shrink: 0; }
   .badges { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
   .badge {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    font-size: 11px;
-    font-weight: 600;
-    padding: 2px 9px;
-    border-radius: 999px;
+    gap: 4px;
+    font-size: 12px;
+    font-weight: 400;
+    padding: 2px 8px;
+    border-radius: 6px;
     background: var(--bg-elevated);
     border: 1px solid var(--line);
-    color: var(--muted);
+    color: var(--text-secondary);
   }
-  .badge.ok { color: #7ee787; border-color: rgba(63, 185, 80, 0.35); background: rgba(63, 185, 80, 0.12); }
-  .badge.bad { color: #ff8a8a; border-color: rgba(229, 9, 20, 0.4); background: rgba(229, 9, 20, 0.12); }
-  .badge.amber { color: var(--amber); border-color: rgba(245, 166, 35, 0.35); background: rgba(245, 166, 35, 0.12); }
+  .badge.ok { color: var(--ok); border-color: rgba(76, 195, 138, 0.28); background: rgba(76, 195, 138, 0.08); }
+  .badge.bad { color: var(--bad); border-color: rgba(229, 72, 77, 0.28); background: rgba(229, 72, 77, 0.08); }
+  .badge.amber { color: var(--text); border-color: var(--line-strong); background: var(--bg-elevated); }
   .sections { flex-wrap: nowrap; white-space: nowrap; font-size: 13px; }
   .muted { color: var(--muted); font-size: 13px; margin: 4px 0 8px; }
-  .scroll { max-height: 380px; overflow: auto; }
-  .order-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+  .scroll { max-height: 384px; overflow: auto; }
+  .order-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
   .order-item {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 12px;
     padding: 8px 12px;
     border: 1px solid var(--line);
-    border-radius: 10px;
-    background: var(--bg);
+    border-radius: 8px;
+    background: var(--card);
   }
-  .order-item.is-off { opacity: 0.6; }
-  .order-item label { display: flex; gap: 9px; align-items: center; flex: 1; cursor: pointer; font-weight: 600; }
+  .order-item.is-off { opacity: 0.55; }
+  .order-item label { display: flex; gap: 8px; align-items: center; flex: 1; cursor: pointer; font-weight: 500; }
   .order-pos {
-    font-size: 11px;
-    font-weight: 700;
-    min-width: 24px;
+    font-size: 12px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    min-width: 28px;
     text-align: center;
     padding: 2px 6px;
     border-radius: 6px;
     background: var(--bg-elevated);
-    color: var(--amber);
+    color: var(--text-secondary);
     border: 1px solid var(--line);
   }
   .order-btns { display: flex; gap: 4px; align-items: center; }
   .order-btns button { padding: 4px 10px; font-size: 13px; }
   #message {
     position: fixed;
-    bottom: 18px;
+    bottom: 20px;
     left: 50%;
     transform: translateX(-50%);
-    padding: 10px 18px;
-    border-radius: 12px;
-    background: var(--ok);
-    color: #051408;
-    font-weight: 700;
+    padding: 8px 16px;
+    border-radius: 8px;
+    background: var(--bg-elevated);
+    border: 1px solid rgba(76, 195, 138, 0.4);
+    color: var(--ok);
+    font-weight: 500;
     max-width: 90%;
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
     z-index: 50;
   }
-  #message.error { background: var(--crimson); color: #fff; }
+  #message.error { background: var(--crimson); border-color: var(--crimson); color: #fff; }
   [hidden] { display: none !important; }
   @media (max-width: 640px) {
-    header { padding: 12px 14px; }
-    main { padding: 16px 12px 48px; }
+    header { padding: 12px 16px; }
+    main { padding: 16px 16px 48px; }
     .item { flex-direction: column; align-items: flex-start; }
   }
 </style>
@@ -313,7 +327,7 @@
 <header>
   <div class="brand">
     <span class="brand-dot"></span>
-    <span class="brand-title">VINODHAM</span>
+    <span class="brand-title">Vinodham</span>
     <span class="brand-tag">Admin</span>
   </div>
   <nav id="tabs" hidden></nav>

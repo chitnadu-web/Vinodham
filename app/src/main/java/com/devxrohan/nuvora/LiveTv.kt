@@ -411,27 +411,20 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
                     Text(
                         "Live TV",
                         style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.ExtraBold,
+                        fontWeight = FontWeight.Medium,
                         color = VinodhamColors.TextPrimary,
                     )
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = VinodhamColors.Crimson.copy(alpha = 0.22f),
-                        border = BorderStroke(1.dp, VinodhamColors.Crimson.copy(alpha = 0.55f)),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Row(
-                            Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Box(Modifier.size(6.dp).background(VinodhamColors.CrimsonBright, CircleShape))
-                            Text(
-                                "${visible.size}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                            )
-                        }
+                        Box(Modifier.size(6.dp).background(VinodhamColors.Crimson, CircleShape))
+                        Text(
+                            "${visible.size}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = VinodhamColors.TextMuted,
+                        )
                     }
                 }
             }
@@ -544,11 +537,10 @@ internal fun FilterRow(label: String, options: List<String>, selected: String?, 
     ) {
         item {
             Text(
-                label.uppercase(),
+                label,
                 color = VinodhamColors.TextMuted,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.sp,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Normal,
                 modifier = Modifier.padding(end = 4.dp),
             )
         }
@@ -563,7 +555,7 @@ internal fun FilterRow(label: String, options: List<String>, selected: String?, 
 
 @Composable
 private fun VinodhamFilterPill(text: String, selected: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(50)
+    val shape = RoundedCornerShape(8.dp)
     Surface(
         onClick = onClick,
         shape = shape,
@@ -571,15 +563,15 @@ private fun VinodhamFilterPill(text: String, selected: Boolean, onClick: () -> U
         contentColor = if (selected) Color.White else VinodhamColors.TextPrimary,
         border = BorderStroke(
             1.dp,
-            if (selected) VinodhamColors.CrimsonBright else VinodhamColors.Border,
+            if (selected) VinodhamColors.Crimson else VinodhamColors.Border,
         ),
         modifier = Modifier.tvFocusHighlight(shape),
     ) {
         Text(
             text,
             style = MaterialTheme.typography.labelLarge,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 15.dp, vertical = 8.dp),
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
         )
     }
 }
@@ -588,14 +580,8 @@ private fun VinodhamFilterPill(text: String, selected: Boolean, onClick: () -> U
 internal fun ChannelCard(channel: LiveChannel, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val remote = usesTelevisionLayout()
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (remote && focused) 1.035f else 1f,
-        animationSpec = tween(140),
-        label = "channelScale",
-    )
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(12.dp)
     val logo by produceState<Bitmap?>(null, channel.logo) { value = LiveTv.logo(channel.logo, channel.headers) }
-    val accent = if (channel.sports) VinodhamColors.Amber else VinodhamColors.CrimsonBright
     val monogram = remember(channel.name) {
         channel.name.split(" ").filter { it.isNotBlank() }.take(2).joinToString("") { it.first().uppercase() }.ifBlank { "TV" }
     }
@@ -605,16 +591,11 @@ internal fun ChannelCard(channel: LiveChannel, modifier: Modifier = Modifier, on
         shape = shape,
         color = if (focused) VinodhamColors.SurfaceElevated else VinodhamColors.SurfaceCard,
         border = BorderStroke(
-            width = if (remote && focused) 2.dp else 1.dp,
-            color = if (remote && focused) VinodhamColors.AmberSoft else VinodhamColors.Border,
+            width = if (remote && focused) 1.5.dp else 1.dp,
+            color = if (remote && focused) VinodhamColors.TextPrimary.copy(alpha = 0.5f) else VinodhamColors.Border,
         ),
-        shadowElevation = if (focused) 12.dp else 2.dp,
         modifier = modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
             .onFocusChanged { focused = it.isFocused },
     ) {
         Row(
@@ -624,14 +605,10 @@ internal fun ChannelCard(channel: LiveChannel, modifier: Modifier = Modifier, on
         ) {
             Box(
                 Modifier
-                    .size(56.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(
-                        Brush.linearGradient(
-                            listOf(Color(0xFF232333), Color(0xFF161622)),
-                        ),
-                    )
-                    .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(12.dp)),
+                    .size(52.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(VinodhamColors.SurfaceElevated)
+                    .border(1.dp, VinodhamColors.Border, RoundedCornerShape(8.dp)),
                 contentAlignment = Alignment.Center,
             ) {
                 val bitmap = logo
@@ -646,8 +623,8 @@ internal fun ChannelCard(channel: LiveChannel, modifier: Modifier = Modifier, on
                     Text(
                         monogram,
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = accent,
+                        fontWeight = FontWeight.Medium,
+                        color = VinodhamColors.TextPrimary,
                     )
                 }
             }
@@ -657,19 +634,19 @@ internal fun ChannelCard(channel: LiveChannel, modifier: Modifier = Modifier, on
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                     color = VinodhamColors.TextPrimary,
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Box(Modifier.size(6.dp).background(accent, CircleShape))
+                    Box(Modifier.size(6.dp).background(VinodhamColors.Crimson, CircleShape))
                     Text(
                         if (channel.sports) "Sports · ${channel.category}" else channel.category,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        color = if (channel.sports) VinodhamColors.AmberSoft else VinodhamColors.TextMuted,
+                        color = VinodhamColors.TextMuted,
                         style = MaterialTheme.typography.labelSmall,
                     )
                 }
