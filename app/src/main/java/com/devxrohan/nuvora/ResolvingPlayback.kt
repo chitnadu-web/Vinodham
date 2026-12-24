@@ -329,32 +329,105 @@ internal fun ResolvingPlayback(request: PendingPlayback, artwork: TmdbService, s
     }
     PlaybackFindingScreen(request.item, artwork) {
         if (failure) {
-            Text(appStringResource(R.string.app_text_no_playable_link_found), color = Color.White)
+            Text(
+                if (request.item.kind == MediaKind.livestream) "This channel is currently unavailable."
+                else appStringResource(R.string.app_text_no_playable_link_found),
+                color = VinodhamColors.TextPrimary,
+                textAlign = TextAlign.Center,
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(onClick = close, modifier = Modifier.tvFocusHighlight()) { Text(appStringResource(R.string.setup_previous), color = Color.White) }
-                Button(onClick = { failure = false; attempt++ }, modifier = Modifier.tvFocusHighlight()) { Text(appStringResource(R.string.setup_retry)) }
+                OutlinedButton(
+                    onClick = close,
+                    border = BorderStroke(1.dp, VinodhamColors.Border),
+                    modifier = Modifier.tvFocusHighlight(),
+                ) { Text(appStringResource(R.string.setup_previous), color = VinodhamColors.TextPrimary) }
+                Button(
+                    onClick = { failure = false; attempt++ },
+                    colors = ButtonDefaults.buttonColors(containerColor = VinodhamColors.Crimson, contentColor = Color.White),
+                    modifier = Modifier.tvFocusHighlight(),
+                ) { Text(appStringResource(R.string.setup_retry)) }
             }
         } else {
-            PlaybackFindingProgress()
+            PlaybackFindingProgress(isLive = request.item.kind == MediaKind.livestream)
         }
     }
 }
 
 @Composable
 internal fun PlaybackFindingScreen(item: MediaItem, artwork: TmdbService,
-    content: @Composable ColumnScope.() -> Unit = { PlaybackFindingProgress() },
+    content: @Composable ColumnScope.() -> Unit = { PlaybackFindingProgress(isLive = item.kind == MediaKind.livestream) },
 ) {
-    val logo by produceState<android.graphics.Bitmap?>(null, item.logoUrl) {
-        value = item.logoUrl?.let { artwork.artwork(it, wide = true) }
+    val logo by produceState<android.graphics.Bitmap?>(null, item.logoUrl, item.poster) {
+        value = (item.logoUrl ?: item.poster.takeIf { item.kind == MediaKind.livestream })?.let { artwork.artwork(it, wide = true) }
     }
-    Box(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding(), contentAlignment = Alignment.Center) {
-        Column(Modifier.widthIn(max = 480.dp).padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            val mark = logo
-            if (mark == null) Text(playbackDisplayTitle(item), color = Color.White,
-                style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
-            else Image(mark.asImageBitmap(), item.title, Modifier.heightIn(max = 126.dp), contentScale = ContentScale.Fit)
-            content()
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(Color(0xFF230A11), VinodhamColors.Background, Color(0xFF060609)),
+                    radius = 1200f,
+                ),
+            )
+            .safeDrawingPadding(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+            color = VinodhamColors.SurfaceCard.copy(alpha = 0.88f),
+            border = BorderStroke(1.dp, VinodhamColors.Border),
+            modifier = Modifier.widthIn(max = 460.dp).padding(24.dp),
+        ) {
+            Column(
+                Modifier.padding(horizontal = 32.dp, vertical = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                if (item.kind == MediaKind.livestream) {
+                    Surface(
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
+                        color = VinodhamColors.Crimson.copy(alpha = 0.22f),
+                        border = BorderStroke(1.dp, VinodhamColors.CrimsonBright.copy(alpha = 0.55f)),
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(6.dp)
+                                    .background(VinodhamColors.CrimsonBright, androidx.compose.foundation.shape.CircleShape),
+                            )
+                            Text(
+                                "LIVE TV",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                            )
+                        }
+                    }
+                }
+                val mark = logo
+                if (mark == null) {
+                    Text(
+                        playbackDisplayTitle(item),
+                        color = VinodhamColors.TextPrimary,
+                        style = MaterialTheme.typography.headlineSmall,
+                        textAlign = TextAlign.Center,
+                    )
+                } else {
+                    Image(mark.asImageBitmap(), item.title, Modifier.heightIn(max = 112.dp), contentScale = ContentScale.Fit)
+                    if (item.kind == MediaKind.livestream) {
+                        Text(
+                            playbackDisplayTitle(item),
+                            color = VinodhamColors.TextPrimary,
+                            style = MaterialTheme.typography.titleMedium,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+                content()
+            }
         }
     }
 }
@@ -364,13 +437,21 @@ internal fun SkipFindingButton(skip: () -> Unit) {
     val skipFocus = remember { FocusRequester() }
     val remote = usesTelevisionLayout()
     LaunchedEffect(remote) { if (remote) skipFocus.requestFocus() }
-    OutlinedButton(onClick = skip, modifier = Modifier.focusRequester(skipFocus).tvFocusHighlight()) {
-        Text(appStringResource(R.string.app_text_skip), color = Color.White)
+    OutlinedButton(
+        onClick = skip,
+        border = BorderStroke(1.dp, VinodhamColors.Border),
+        modifier = Modifier.focusRequester(skipFocus).tvFocusHighlight(),
+    ) {
+        Text(appStringResource(R.string.app_text_skip), color = VinodhamColors.TextPrimary)
     }
 }
 
 @Composable
-internal fun PlaybackFindingProgress() {
-    CircularProgressIndicator(Modifier.size(24.dp), color = Color.White, strokeWidth = 2.dp)
-    Text(appStringResource(R.string.app_text_finding_links), color = Color.White.copy(alpha = .82f))
+internal fun PlaybackFindingProgress(isLive: Boolean = false) {
+    CircularProgressIndicator(Modifier.size(26.dp), color = VinodhamColors.Amber, strokeWidth = 2.5.dp)
+    Text(
+        if (isLive) "Tuning channel…" else appStringResource(R.string.app_text_finding_links),
+        color = VinodhamColors.TextMuted,
+        style = MaterialTheme.typography.bodyMedium,
+    )
 }

@@ -598,8 +598,15 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
     )
     fun playChannel(channel: LiveChannel) {
         val cloudTitle = channel.title
-        if (cloudTitle != null) providerHero.play(cloudTitle)
-        else {
+        if (cloudTitle != null) {
+            val item = cloudTitle.watchlistItem().copy(
+                kind = MediaKind.livestream,
+                poster = channel.logo.ifBlank { cloudTitle.poster },
+            )
+            quickPlayFrom(item, returnToDetail = null) {
+                playProviderTitle(cloudTitle, null)?.copy(skipFindingScreen = true)
+            }
+        } else {
             val item = MediaItem(channel.name, channel.url, channel.logo, kind = MediaKind.livestream, provider = channel.source, headers = channel.headers)
             launchPlayback(PlaybackLaunch(item, StreamResult(channel.url, "Server", "Server", headers = channel.headers), skipFindingScreen = true))
         }

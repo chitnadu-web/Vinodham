@@ -5,41 +5,315 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vinodham Admin</title>
 <style>
-  :root { --bg:#0f1117; --card:#1a1d27; --line:#2b2f3d; --text:#e8eaf0; --muted:#98a0b3; --accent:#e5484d; --ok:#3fb950; }
-  * { box-sizing:border-box; }
-  body { margin:0; font:15px/1.45 system-ui, Segoe UI, sans-serif; background:var(--bg); color:var(--text); }
-  header { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:12px 20px; border-bottom:1px solid var(--line); }
-  header h1 { font-size:19px; margin:0 16px 0 0; }
-  main { max-width:1000px; margin:0 auto; padding:20px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
-  h2 { font-size:17px; margin:0 0 12px; }
-  h3 { font-size:15px; margin:18px 0 8px; }
-  input { font:inherit; color:var(--text); background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:8px 10px; }
-  input[type=checkbox] { width:17px; height:17px; accent-color:var(--accent); }
-  label.field { display:flex; flex-direction:column; gap:4px; color:var(--muted); font-size:13px; flex:1 1 180px; }
-  button { font:inherit; color:var(--text); background:var(--line); border:0; border-radius:8px; padding:8px 14px; cursor:pointer; }
-  button.primary, button.tab.active { background:var(--accent); }
-  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; margin-bottom:10px; }
-  .checks { display:flex; gap:6px 18px; flex-wrap:wrap; }
-  .checks label { display:flex; gap:6px; align-items:center; }
-  .item { display:flex; gap:10px; align-items:center; justify-content:space-between; padding:9px 0; border-top:1px solid var(--line); }
-  .item > div:first-of-type { min-width:0; overflow-wrap:anywhere; }
-  .sections { flex-wrap:nowrap; white-space:nowrap; font-size:13px; }
-  .muted { color:var(--muted); font-size:13px; }
-  .scroll { max-height:380px; overflow:auto; }
-  .order-list { display:flex; flex-direction:column; gap:6px; margin-bottom:8px; }
-  .order-item { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:7px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); }
-  .order-item label { display:flex; gap:8px; align-items:center; flex:1; cursor:pointer; }
-  .order-btns { display:flex; gap:4px; }
-  .order-btns button { padding:4px 9px; font-size:13px; }
-  #message { position:fixed; bottom:16px; left:50%; transform:translateX(-50%); padding:10px 18px; border-radius:10px; background:var(--ok); color:#000; max-width:90%; }
-  #message.error { background:var(--accent); color:#fff; }
-  [hidden] { display:none !important; }
+  :root {
+    --bg: #0b0b0f;
+    --bg-elevated: #181823;
+    --card: #12121a;
+    --line: #272738;
+    --line-soft: #1f1f2d;
+    --text: #f5f5f7;
+    --muted: #9a9db2;
+    --crimson: #e50914;
+    --crimson-hover: #f61f2a;
+    --amber: #f5a623;
+    --ok: #3fb950;
+    --warn: #d29922;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: radial-gradient(circle at top center, rgba(229, 9, 20, 0.12), transparent 420px), var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+  }
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    flex-wrap: wrap;
+    padding: 12px 24px;
+    background: rgba(11, 11, 15, 0.9);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--line);
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-right: 12px;
+  }
+  .brand-title {
+    font-size: 17px;
+    font-weight: 800;
+    letter-spacing: 1.5px;
+    color: var(--text);
+  }
+  .brand-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--crimson);
+    box-shadow: 0 0 8px var(--crimson);
+  }
+  .brand-tag {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.8px;
+    text-transform: uppercase;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(245, 166, 35, 0.14);
+    border: 1px solid rgba(245, 166, 35, 0.35);
+    color: var(--amber);
+  }
+  nav#tabs {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  main {
+    max-width: 1080px;
+    margin: 0 auto;
+    padding: 24px 20px 64px;
+  }
+  .stats-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+  .stat-card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 14px 16px;
+  }
+  .stat-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    color: var(--muted);
+  }
+  .stat-value {
+    font-size: 24px;
+    font-weight: 800;
+    margin-top: 4px;
+    color: var(--text);
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 20px;
+    margin-bottom: 18px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+  }
+  .subpanel {
+    background: var(--bg-elevated);
+    border: 1px solid var(--line-soft);
+    border-radius: 12px;
+    padding: 14px 16px;
+    margin-top: 14px;
+  }
+  .subpanel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 6px;
+  }
+  h2 {
+    font-size: 17px;
+    font-weight: 700;
+    margin: 0 0 12px;
+    color: var(--text);
+  }
+  h3 {
+    font-size: 13px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.7px;
+    color: var(--amber);
+    margin: 0;
+  }
+  input {
+    font: inherit;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 9px 12px;
+    outline: none;
+    transition: border-color 0.15s;
+  }
+  input:focus { border-color: var(--amber); }
+  input[readonly] { opacity: 0.72; cursor: default; }
+  input[type=checkbox] {
+    width: 17px;
+    height: 17px;
+    accent-color: var(--crimson);
+    cursor: pointer;
+  }
+  label.field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    flex: 1 1 190px;
+  }
+  button {
+    font: inherit;
+    font-weight: 600;
+    color: var(--text);
+    background: var(--bg-elevated);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 8px 14px;
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+  }
+  button:hover:not(:disabled) { border-color: #3d3d56; background: #212130; }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  button.primary, button.tab.active {
+    background: var(--crimson);
+    border-color: var(--crimson);
+    color: #fff;
+  }
+  button.primary:hover:not(:disabled), button.tab.active:hover:not(:disabled) {
+    background: var(--crimson-hover);
+    border-color: var(--crimson-hover);
+  }
+  button.tab {
+    border-radius: 999px;
+    padding: 7px 14px;
+    font-size: 13px;
+  }
+  button.danger {
+    color: #ff8a8a;
+    border-color: rgba(229, 9, 20, 0.35);
+    background: rgba(229, 9, 20, 0.08);
+  }
+  button.danger:hover:not(:disabled) {
+    background: rgba(229, 9, 20, 0.18);
+    border-color: var(--crimson);
+  }
+  .row {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    margin-bottom: 12px;
+  }
+  .checks {
+    display: flex;
+    gap: 8px 18px;
+    flex-wrap: wrap;
+    margin-top: 8px;
+  }
+  .checks label {
+    display: flex;
+    gap: 7px;
+    align-items: center;
+    cursor: pointer;
+    padding: 4px 8px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.02);
+    border: 1px solid var(--line-soft);
+  }
+  .item {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 0;
+    border-top: 1px solid var(--line-soft);
+  }
+  .item:first-of-type { border-top: 0; padding-top: 4px; }
+  .item > div:first-of-type { min-width: 0; overflow-wrap: anywhere; flex: 1; }
+  .item-actions { display: flex; gap: 6px; white-space: nowrap; flex-shrink: 0; }
+  .badges { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--line);
+    color: var(--muted);
+  }
+  .badge.ok { color: #7ee787; border-color: rgba(63, 185, 80, 0.35); background: rgba(63, 185, 80, 0.12); }
+  .badge.bad { color: #ff8a8a; border-color: rgba(229, 9, 20, 0.4); background: rgba(229, 9, 20, 0.12); }
+  .badge.amber { color: var(--amber); border-color: rgba(245, 166, 35, 0.35); background: rgba(245, 166, 35, 0.12); }
+  .sections { flex-wrap: nowrap; white-space: nowrap; font-size: 13px; }
+  .muted { color: var(--muted); font-size: 13px; margin: 4px 0 8px; }
+  .scroll { max-height: 380px; overflow: auto; }
+  .order-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+  .order-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 12px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--bg);
+  }
+  .order-item.is-off { opacity: 0.6; }
+  .order-item label { display: flex; gap: 9px; align-items: center; flex: 1; cursor: pointer; font-weight: 600; }
+  .order-pos {
+    font-size: 11px;
+    font-weight: 700;
+    min-width: 24px;
+    text-align: center;
+    padding: 2px 6px;
+    border-radius: 6px;
+    background: var(--bg-elevated);
+    color: var(--amber);
+    border: 1px solid var(--line);
+  }
+  .order-btns { display: flex; gap: 4px; align-items: center; }
+  .order-btns button { padding: 4px 10px; font-size: 13px; }
+  #message {
+    position: fixed;
+    bottom: 18px;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 10px 18px;
+    border-radius: 12px;
+    background: var(--ok);
+    color: #051408;
+    font-weight: 700;
+    max-width: 90%;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    z-index: 50;
+  }
+  #message.error { background: var(--crimson); color: #fff; }
+  [hidden] { display: none !important; }
+  @media (max-width: 640px) {
+    header { padding: 12px 14px; }
+    main { padding: 16px 12px 48px; }
+    .item { flex-direction: column; align-items: flex-start; }
+  }
 </style>
 </head>
 <body>
 <header>
-  <h1>Vinodham Admin</h1>
+  <div class="brand">
+    <span class="brand-dot"></span>
+    <span class="brand-title">VINODHAM</span>
+    <span class="brand-tag">Admin</span>
+  </div>
   <nav id="tabs" hidden></nav>
   <span style="flex:1"></span>
   <button id="signout" hidden>Sign out</button>
@@ -56,7 +330,7 @@ const LANGUAGES = ["Telugu", "Hindi", "Tamil", "Kannada", "Malayalam", "English"
 const LIVE_CATEGORIES = ["Telugu", "Hindi", "English", "Sports", "Tamil", "Malayalam", "Kannada"];
 const CATEGORIES = ["News", "Entertainment", "Sports", "Movies", "Music", "Kids", "Devotional"];
 const SECTIONS = { live: "Live TV", sports: "Sports", movies: "Movies", series: "Series" };
-const TABS = { pins: "PINs & users", playlists: "Live playlists", repos: "Movies & series sources", version: "App update" };
+const TABS = { pins: "PINs & Users", playlists: "Live Playlists", repos: "Movies & Series Sources", version: "App Update" };
 
 const main = document.getElementById("main");
 let data = { pins: [], devices: [], grants: [], playlists: [], repos: [], reportedProviders: [], version: null };
@@ -75,6 +349,8 @@ function h(tag, attrs, ...children) {
   node.append(...children.flat().filter(child => child !== null && child !== undefined && child !== false));
   return node;
 }
+
+const badge = (text, tone = "") => h("span", { className: "badge" + (tone ? " " + tone : "") }, text);
 
 let messageTimer;
 function say(text, isError) {
@@ -157,36 +433,66 @@ function newPinNumber() {
 }
 
 function pinsTab() {
-  const lookup = h("input", { placeholder: "Enter a PIN", inputMode: "numeric" });
+  const lookup = h("input", { placeholder: "Search or enter 6-digit PIN…", inputMode: "numeric" });
   const open = action(async () => {
     const found = data.pins.find(pin => pin.pin === lookup.value.trim());
     if (!found) throw new Error("No such PIN.");
     openPin = found.pin;
     render();
   });
+
+  const activePins = data.pins.filter(p => p.enabled && (!p.expires_at || new Date(p.expires_at) >= new Date())).length;
+  const activeDevices = data.devices.filter(d => d.active).length;
+  const stats = h("div", { className: "stats-grid" },
+    h("div", { className: "stat-card" }, h("div", { className: "stat-label" }, "Active PINs"), h("div", { className: "stat-value" }, `${activePins} / ${data.pins.length}`)),
+    h("div", { className: "stat-card" }, h("div", { className: "stat-label" }, "Active Devices"), h("div", { className: "stat-value" }, String(activeDevices))),
+    h("div", { className: "stat-card" }, h("div", { className: "stat-label" }, "Live Playlists"), h("div", { className: "stat-value" }, String(data.playlists.filter(p => p.enabled).length))),
+    h("div", { className: "stat-card" }, h("div", { className: "stat-label" }, "VOD Sources"), h("div", { className: "stat-value" }, String(data.repos.filter(r => r.enabled).length))),
+  );
+
   const list = data.pins.map(pin => {
     const devices = data.devices.filter(device => device.pin === pin.pin && device.active).length;
     const expired = pin.expires_at && new Date(pin.expires_at) < new Date();
+    const statusLabel = !pin.enabled ? "Disabled" : expired ? "Expired" : "Active";
+    const statusTone = !pin.enabled || expired ? "bad" : "ok";
+    const pinGrants = data.grants.filter(g => g.pin === pin.pin);
+    const langs = pinGrants.filter(g => g.kind === "language").map(g => g.value);
+    const cats = pinGrants.filter(g => g.kind === "category").sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0)).map(g => g.value);
+    const provs = pinGrants.filter(g => g.kind === "provider").map(g => g.value);
+
     return h("div", { className: "item" },
-      h("div", {}, h("strong", {}, pin.pin), " " + (pin.note || ""),
-        h("div", { className: "muted" }, `${!pin.enabled ? "Disabled" : expired ? "Expired" : "Active"} · ${devices}/${pin.max_devices} devices`)),
-      h("button", { onclick: () => { openPin = pin.pin; render(); window.scrollTo(0, 0); } }, "Open"));
+      h("div", {},
+        h("div", { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" },
+          h("strong", { style: "font-size:16px;letter-spacing:1px" }, pin.pin),
+          pin.note ? h("span", { style: "color:var(--text)" }, pin.note) : null,
+          badge(statusLabel, statusTone),
+          badge(`${devices}/${pin.max_devices} devices`),
+        ),
+        h("div", { className: "badges" },
+          badge("Languages: " + (langs.length ? langs.join(", ") : "All"), langs.length ? "amber" : ""),
+          badge("Live TV: " + (cats.length ? cats.join(" → ") : "Default order"), cats.length ? "amber" : ""),
+          provs.length ? badge(`Providers: ${provs.length} selected`, "amber") : badge("Providers: All enabled"),
+          pin.expires_at ? badge("Expires " + new Date(pin.expires_at).toLocaleDateString()) : null,
+        )),
+      h("div", { className: "item-actions" },
+        h("button", { className: openPin === pin.pin ? "primary" : "", onclick: () => { openPin = pin.pin; render(); window.scrollTo(0, 0); } }, openPin === pin.pin ? "Editing" : "Manage")));
   });
   const current = data.pins.find(pin => pin.pin === openPin);
   return [
+    stats,
     h("form", { className: "card", onsubmit: open },
-      h("h2", {}, "Open a user's PIN"),
-      h("div", { className: "row" }, lookup, h("button", { className: "primary" }, "Show content"),
+      h("h2", {}, "Quick Open or Create PIN"),
+      h("div", { className: "row", style: "margin-bottom:0" }, lookup, h("button", { className: "primary" }, "Open PIN"),
         h("button", { type: "button", onclick: () => { openPin = "new"; render(); } }, "+ New PIN"))),
     openPin === "new" || current ? pinEditor(current) : null,
-    h("div", { className: "card" }, h("h2", {}, "All PINs"), list.length ? list : h("p", { className: "muted" }, "No PINs yet.")),
+    h("div", { className: "card" }, h("h2", {}, `All PINs (${data.pins.length})`), list.length ? list : h("p", { className: "muted" }, "No PINs yet.")),
   ];
 }
 
 function pinEditor(current) {
   const pin = h("input", { value: current ? current.pin : newPinNumber(), required: true, readOnly: !!current });
   if (!current) { pin.maxLength = 6; pin.pattern = "[0-9]{6}"; }
-  const note = h("input", { value: current?.note || "", placeholder: "Who is this for?" });
+  const note = h("input", { value: current?.note || "", placeholder: "e.g. Living Room TV, Family" });
   const local = value => value ? new Date(new Date(value).getTime() - new Date(value).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "";
   const expires = h("input", { type: "datetime-local", value: local(current?.expires_at) });
   const max = h("input", { type: "number", min: 1, value: current?.max_devices || 1, required: true });
@@ -196,6 +502,8 @@ function pinEditor(current) {
   const preview = h("div");
   const chosen = { language: new Set(), provider: new Set() };
   const names = { language: new Map(), provider: new Map() };
+  const providerDisplay = new Map(data.reportedProviders.map(p => [p.internal_name.toLowerCase(), p.display_name || p.internal_name]));
+
   const choices = (kind, known) => {
     const granted = grants.filter(grant => grant.kind === kind).map(grant => grant.value);
     for (const value of [...granted, ...known]) {
@@ -203,8 +511,11 @@ function pinEditor(current) {
     }
     for (const value of granted) chosen[kind].add(value.toLowerCase());
     if (!names[kind].size) return h("p", { className: "muted" }, kind === "provider" ? "No providers reported or configured yet." : "Add playlists or sources first.");
-    return h("div", { className: "checks" }, [...names[kind]].map(([key, value]) =>
-      check(value, chosen[kind].has(key), on => { on ? chosen[kind].add(key) : chosen[kind].delete(key); showContent(); }).node));
+    return h("div", { className: "checks" }, [...names[kind]].map(([key, value]) => {
+      const label = kind === "provider" && providerDisplay.get(key) && providerDisplay.get(key) !== value
+        ? `${providerDisplay.get(key)} (${value})` : value;
+      return check(label, chosen[kind].has(key), on => { on ? chosen[kind].add(key) : chosen[kind].delete(key); showContent(); }).node;
+    }));
   };
 
   // Live TV categories: fixed 7 options with toggle + custom order saved via sort_order.
@@ -216,22 +527,31 @@ function pinEditor(current) {
     ...LIVE_CATEGORIES.filter(c => !grantedCats.some(v => v.toLowerCase() === c.toLowerCase()))];
   const catEnabled = new Set(grantedCats.map(v => v.toLowerCase()));
   const catList = h("div", { className: "order-list" });
+  const catSummary = h("span", { className: "muted" });
+
   function renderCategories() {
+    const activeOrdered = catOrder.filter(c => catEnabled.has(c.toLowerCase()));
+    catSummary.textContent = activeOrdered.length ? `Order: ${activeOrdered.join(" → ")}` : "Using default order (all 7)";
     catList.replaceChildren(...catOrder.map((cat, idx) => {
+      const isOn = catEnabled.has(cat.toLowerCase());
       const box = h("input", {
         type: "checkbox",
-        checked: catEnabled.has(cat.toLowerCase()),
-        onchange: () => { box.checked ? catEnabled.add(cat.toLowerCase()) : catEnabled.delete(cat.toLowerCase()); showContent(); },
+        checked: isOn,
+        onchange: () => { box.checked ? catEnabled.add(cat.toLowerCase()) : catEnabled.delete(cat.toLowerCase()); renderCategories(); showContent(); },
       });
-      const up = h("button", { type: "button", disabled: idx === 0, onclick: () => {
+      const up = h("button", { type: "button", disabled: idx === 0, title: "Move up", onclick: () => {
         [catOrder[idx - 1], catOrder[idx]] = [catOrder[idx], catOrder[idx - 1]];
         renderCategories(); showContent();
       } }, "↑");
-      const down = h("button", { type: "button", disabled: idx === catOrder.length - 1, onclick: () => {
+      const down = h("button", { type: "button", disabled: idx === catOrder.length - 1, title: "Move down", onclick: () => {
         [catOrder[idx], catOrder[idx + 1]] = [catOrder[idx + 1], catOrder[idx]];
         renderCategories(); showContent();
       } }, "↓");
-      return h("div", { className: "order-item" }, h("label", {}, box, cat), h("div", { className: "order-btns" }, up, down));
+      return h("div", { className: "order-item" + (isOn ? "" : " is-off") },
+        h("label", {}, h("span", { className: "order-pos" }, `#${idx + 1}`), box, cat),
+        h("div", { className: "order-btns" },
+          badge(isOn ? "Shown" : "Hidden", isOn ? "ok" : ""),
+          up, down));
     }));
   }
   renderCategories();
@@ -243,12 +563,16 @@ function pinEditor(current) {
     const repos = data.repos.filter(r => r.enabled);
     preview.replaceChildren(
       ...playlists.map(p => h("div", { className: "item" },
-        h("div", {}, "Live: " + p.name, h("div", { className: "muted" }, `${p.category} · ${p.language}`)),
+        h("div", {}, h("strong", {}, "Live: " + p.name),
+          h("div", { className: "badges" }, badge(p.category, "amber"), badge(p.language))),
         h("button", { type: "button", onclick: () => edit("playlists", p.id) }, "Edit"))),
-      ...repos.map(r => h("div", { className: "item" },
-        h("div", {}, "Source: " + r.name,
-          h("div", { className: "muted" }, r.plugins.length ? r.plugins.map(sectionNames).join(", ") : "Nothing ticked yet, so nothing is shown")),
-        h("button", { type: "button", onclick: () => edit("repos", r.id) }, "Edit"))));
+      ...repos.map(r => {
+        const visiblePlugins = r.plugins.filter(p => allowed(chosen.provider, parsePlugin(p)[0]));
+        return h("div", { className: "item" },
+          h("div", {}, h("strong", {}, "Source: " + r.name),
+            h("div", { className: "muted" }, visiblePlugins.length ? visiblePlugins.map(sectionNames).join(", ") : "No plugins active for this PIN")),
+          h("button", { type: "button", onclick: () => edit("repos", r.id) }, "Edit"));
+      }));
     if (!preview.children.length) preview.append(h("p", { className: "muted" }, "This PIN sees nothing."));
   }
   const languages = choices("language", [...LANGUAGES, ...data.playlists.map(row => row.language)]);
@@ -287,28 +611,39 @@ function pinEditor(current) {
   });
 
   return h("form", { className: "card", onsubmit: save },
-    h("h2", {}, current ? "PIN " + current.pin : "New PIN"),
-    h("div", { className: "row" }, field("PIN (6 digits)", pin), field("Note", note), field("Expires (empty = never)", expires), field("Max devices", max)),
+    h("h2", {}, current ? `Editing PIN ${current.pin}` : "Create New PIN"),
+    h("div", { className: "row" }, field("PIN (6 digits)", pin), field("Note / User Label", note), field("Expires (empty = never)", expires), field("Max devices", max)),
     h("div", { className: "checks" }, enabled.node),
-    h("h3", {}, "Languages to show in the app"),
-    h("p", { className: "muted" }, "Tick Telugu to show only Telugu. Nothing ticked = all languages."), languages,
-    h("h3", {}, "Live TV categories (toggle & order)"),
-    h("p", { className: "muted" }, "Tick the categories to show in Live TV and use ↑ / ↓ to set their exact order. Nothing ticked = default order."), catList,
-    h("h3", {}, "Allowed providers (optional)"),
-    h("p", { className: "muted" }, "Nothing ticked = all providers from enabled sources. Tick specific ones to restrict this PIN."), providers,
-    h("h3", {}, "What this PIN sees"), preview,
-    current ? [h("h3", {}, "Devices"),
+    h("div", { className: "subpanel" },
+      h("div", { className: "subpanel-head" }, h("h3", {}, "Languages Filter")),
+      h("p", { className: "muted" }, "Tick specific languages (e.g. Telugu) to filter content. Leave all unticked to allow every language."),
+      languages),
+    h("div", { className: "subpanel" },
+      h("div", { className: "subpanel-head" }, h("h3", {}, "Live TV Categories (Toggle & Order)"), catSummary),
+      h("p", { className: "muted" }, "Tick the categories to show in the app's Live TV bar and use ↑ / ↓ to arrange their exact position."),
+      catList),
+    h("div", { className: "subpanel" },
+      h("div", { className: "subpanel-head" }, h("h3", {}, "Allowed Providers (Backend Control)")),
+      h("p", { className: "muted" }, "Nothing ticked = all providers from enabled sources. Tick specific providers to restrict this PIN."),
+      providers),
+    h("div", { className: "subpanel" },
+      h("div", { className: "subpanel-head" }, h("h3", {}, "Effective Content Preview")),
+      preview),
+    current ? h("div", { className: "subpanel" },
+      h("div", { className: "subpanel-head" }, h("h3", {}, `Connected Devices (${devices.length})`)),
       devices.length ? devices.map(device => h("div", { className: "item" },
-        h("div", {}, device.device_name || device.device_id,
-          h("div", { className: "muted" }, `${device.active ? "Active" : "Deactivated"} · last login ${new Date(device.last_login).toLocaleString()}`)),
-        h("span", {},
-          h("button", { type: "button", onclick: deviceAction(device, { active: !device.active }) }, device.active ? "Deactivate" : "Activate"), " ",
-          h("button", { type: "button", onclick: deviceAction(device) }, "Remove"))))
-        : h("p", { className: "muted" }, "Not used on any device yet.")] : null,
-    h("div", { className: "row", style: "margin-top:16px" },
+        h("div", {}, h("strong", {}, device.device_name || device.device_id),
+          h("div", { className: "badges" },
+            badge(device.active ? "Active" : "Deactivated", device.active ? "ok" : "bad"),
+            badge("Last login: " + new Date(device.last_login).toLocaleString()))),
+        h("div", { className: "item-actions" },
+          h("button", { type: "button", onclick: deviceAction(device, { active: !device.active }) }, device.active ? "Deactivate" : "Activate"),
+          h("button", { type: "button", className: "danger", onclick: deviceAction(device) }, "Remove"))))
+        : h("p", { className: "muted" }, "Not used on any device yet.")) : null,
+    h("div", { className: "row", style: "margin-top:16px;margin-bottom:0" },
       h("button", { className: "primary" }, "Save PIN"),
       h("button", { type: "button", onclick: () => { openPin = null; render(); } }, "Close"),
-      current ? h("button", { type: "button", onclick: remove("vin_pins", "pin", current.pin, `Delete PIN ${current.pin}?`) }, "Delete PIN") : null));
+      current ? h("button", { type: "button", className: "danger", onclick: remove("vin_pins", "pin", current.pin, `Delete PIN ${current.pin}?`) }, "Delete PIN") : null));
 }
 
 /* ---------- Playlists and sources ---------- */
@@ -316,11 +651,16 @@ function pinEditor(current) {
 function edit(name, id) { tab = name; editing[name] = id; render(); window.scrollTo(0, 0); }
 
 function contentList(name, rows, describe, table) {
-  return h("div", { className: "card" }, h("h2", {}, "Added"),
+  return h("div", { className: "card" }, h("h2", {}, `Configured (${rows.length})`),
     rows.length ? rows.map(row => h("div", { className: "item" },
-      h("div", {}, h("strong", {}, row.name), h("div", { className: "muted" }, describe(row))),
-      h("span", { style: "white-space:nowrap" }, h("button", { onclick: () => edit(name, row.id) }, "Edit"), " ",
-        h("button", { onclick: remove(table, "id", row.id, `Delete "${row.name}" for everyone?`) }, "Delete"))))
+      h("div", {},
+        h("div", { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" },
+          h("strong", {}, row.name),
+          badge(row.enabled ? "Enabled" : "Disabled", row.enabled ? "ok" : "bad")),
+        h("div", { className: "muted" }, describe(row))),
+      h("div", { className: "item-actions" },
+        h("button", { onclick: () => edit(name, row.id) }, "Edit"),
+        h("button", { className: "danger", onclick: remove(table, "id", row.id, `Delete "${row.name}" for everyone?`) }, "Delete"))))
       : h("p", { className: "muted" }, "Nothing added yet."));
 }
 
@@ -331,15 +671,15 @@ async function saveRow(table, current, row, name) {
   await saved();
 }
 
-const formButtons = (name, current, ...extra) => h("div", { className: "row", style: "margin-top:14px" },
+const formButtons = (name, current, ...extra) => h("div", { className: "row", style: "margin-top:14px;margin-bottom:0" },
   h("button", { className: "primary" }, current ? "Save changes" : "Add"), extra,
   current ? h("button", { type: "button", onclick: () => { editing[name] = null; render(); } }, "Cancel") : null);
 
 function playlistsTab() {
   const current = data.playlists.find(row => row.id === editing.playlists);
-  const name = h("input", { value: current?.name || "", required: true });
+  const name = h("input", { value: current?.name || "", required: true, placeholder: "e.g. Telugu Live Channels" });
   const url = h("input", { type: "url", value: current?.url || "", required: true, placeholder: "https://…/playlist.m3u" });
-  const category = h("input", { value: current?.category || "", required: true, list: "categories" });
+  const category = h("input", { value: current?.category || "", required: true, list: "categories", placeholder: "e.g. Sports, News" });
   const language = h("input", { value: current?.language || "Telugu", required: true, list: "languages" });
   const enabled = check("Enabled", current ? current.enabled : true);
   const result = h("p", { className: "muted" });
@@ -358,13 +698,13 @@ function playlistsTab() {
     { name: name.value.trim(), url: url.value.trim(), category: category.value.trim(), language: language.value.trim(), enabled: enabled.box.checked }, "playlists"));
   return [
     h("form", { className: "card", onsubmit: submit },
-      h("h2", {}, current ? "Edit playlist" : "Add a Live TV playlist (M3U)"),
+      h("h2", {}, current ? "Edit Playlist" : "Add Live TV Playlist (M3U)"),
       h("div", { className: "row" }, field("Name", name), field("Category", category), field("Language", language)),
-      h("div", { className: "row" }, field("Playlist link", url)),
+      h("div", { className: "row" }, field("Playlist URL", url)),
       h("div", { className: "checks" }, enabled.node),
-      formButtons("playlists", current, h("button", { type: "button", onclick: test }, "Test link")),
+      formButtons("playlists", current, h("button", { type: "button", onclick: test }, "Test Link")),
       result, suggestions("categories", [...CATEGORIES, ...data.playlists.map(p => p.category)]), suggestions("languages", LANGUAGES)),
-    contentList("playlists", data.playlists, p => `${p.category} · ${p.language} · ${p.enabled ? "Enabled" : "Disabled"} · ${p.url}`, "vin_playlists"),
+    contentList("playlists", data.playlists, p => `${p.category} · ${p.language} · ${p.url}`, "vin_playlists"),
   ];
 }
 
@@ -389,14 +729,14 @@ async function readPlugins(address) {
 
 function reposTab() {
   const current = data.repos.find(row => row.id === editing.repos);
-  const name = h("input", { value: current?.name || "", required: true });
+  const name = h("input", { value: current?.name || "", required: true, placeholder: "e.g. Main Repo" });
   const url = h("input", { type: "url", value: current?.url || "", required: true, placeholder: "https://…/repo.json" });
   const language = h("input", { value: current?.language || "Telugu", required: true, list: "languages" });
   const enabled = check("Enabled", current ? current.enabled : true);
   const chosen = new Map((current?.plugins || []).map(parsePlugin));
-  const count = h("span", { className: "muted" });
+  const count = h("span", { className: "badge amber" });
   const showCount = () => count.textContent = `${chosen.size} selected`;
-  const filter = h("input", { placeholder: "Filter by name, type or language" });
+  const filter = h("input", { placeholder: "Filter by name, type or language…" });
   const list = h("div", { className: "scroll" });
   let plugins = [];
   const describe = plugin => [(plugin.tvTypes || []).join(", "), plugin.language, plugin.status === 0 ? "not working" : ""].filter(Boolean).join(" · ");
@@ -411,14 +751,14 @@ function reposTab() {
           showCount();
         }).node);
       return h("div", { className: "item" },
-        h("div", {}, plugin.name || plugin.internalName, h("div", { className: "muted" }, describe(plugin))),
+        h("div", {}, h("strong", {}, plugin.name || plugin.internalName), h("div", { className: "muted" }, describe(plugin))),
         h("div", { className: "checks sections" }, boxes));
     }));
     showCount();
   };
   filter.addEventListener("input", draw);
   const load = async () => {
-    list.replaceChildren(h("p", { className: "muted" }, "Loading…"));
+    list.replaceChildren(h("p", { className: "muted" }, "Loading plugins…"));
     try { plugins = await readPlugins(url.value.trim()); }
     catch (error) { list.replaceChildren(); say(error.message, true); return; }
     draw();
@@ -428,19 +768,20 @@ function reposTab() {
     { name: name.value.trim(), url: url.value.trim(), language: language.value.trim(), enabled: enabled.box.checked,
       plugins: [...chosen].map(([plugin, sections]) => `${plugin}|${Object.keys(SECTIONS).filter(key => sections.has(key)).join(",")}`) }, "repos"));
   const form = h("form", { className: "card", onsubmit: submit },
-    h("h2", {}, current ? "Edit source" : "Add a CloudStream repository"),
-    h("div", { className: "row" }, field("Name (only you see it)", name), field("Language", language)),
-    h("div", { className: "row" }, field("Repository link", url), h("button", { type: "button", onclick: load }, "Show plugins")),
+    h("h2", {}, current ? "Edit Source" : "Add CloudStream Repository"),
+    h("div", { className: "row" }, field("Name (admin label)", name), field("Language", language)),
+    h("div", { className: "row" }, field("Repository URL", url), h("button", { type: "button", onclick: load }, "Load Plugins")),
     h("div", { className: "checks" }, enabled.node),
-    h("h3", {}, "Tick where each plugin should show"),
-    h("p", { className: "muted" }, "The grey text under a name is the type the plugin says it has. No tick = not installed."),
-    h("div", { className: "row" }, filter, h("button", { type: "button", onclick: () => { chosen.clear(); draw(); } }, "Untick all"), count),
-    list,
+    h("div", { className: "subpanel" },
+      h("div", { className: "subpanel-head" }, h("h3", {}, "Plugin Sections"), count),
+      h("p", { className: "muted" }, "Tick where each plugin should appear (Live TV, Sports, Movies, Series). No tick = not installed."),
+      h("div", { className: "row" }, filter, h("button", { type: "button", onclick: () => { chosen.clear(); draw(); } }, "Untick All")),
+      list),
     formButtons("repos", current),
     suggestions("languages", LANGUAGES));
   if (current) load();
   return [form, contentList("repos", data.repos,
-    r => `${r.language} · ${r.enabled ? "Enabled" : "Disabled"} · ${r.plugins.length} selected`, "vin_repos")];
+    r => `${r.language} · ${r.plugins.length} plugin(s) selected · ${r.url}`, "vin_repos")];
 }
 
 /* ---------- App update ---------- */
@@ -449,18 +790,18 @@ function versionTab() {
   const v = data.version || {};
   const code = h("input", { type: "number", min: 1, value: v.version_code || 1, required: true });
   const name = h("input", { value: v.version_name || "1.0.0", required: true });
-  const url = h("input", { type: "url", value: v.download_url || "" });
-  const notes = h("input", { value: v.notes || "" });
+  const url = h("input", { type: "url", value: v.download_url || "", placeholder: "https://…/Vinodham.apk" });
+  const notes = h("input", { value: v.notes || "", placeholder: "What's new in this release" });
   const submit = action(async () => {
     await run(db.from("vin_app_version").upsert({ id: 1, version_code: Number(code.value), version_name: name.value.trim(),
       download_url: url.value.trim(), notes: notes.value.trim(), updated_at: new Date().toISOString() }));
     await saved("Saved.");
   });
   return [h("form", { className: "card", onsubmit: submit },
-    h("h2", {}, "Latest app version"),
-    h("p", { className: "muted" }, "Stored for the update notice. The app does not show the notice yet."),
-    h("div", { className: "row" }, field("Version code", code), field("Version name", name)),
-    h("div", { className: "row" }, field("APK download link", url), field("Notes", notes)),
+    h("h2", {}, "Latest App Version"),
+    h("p", { className: "muted" }, "Metadata stored for app update checks."),
+    h("div", { className: "row" }, field("Version Code", code), field("Version Name", name)),
+    h("div", { className: "row" }, field("APK Download URL", url), field("Release Notes", notes)),
     h("button", { className: "primary" }, "Save"))];
 }
 
@@ -482,9 +823,10 @@ function loginView() {
     if (error) throw new Error(error.message);
     await start();
   });
-  main.replaceChildren(h("form", { className: "card", onsubmit: submit },
-    h("h2", {}, "Admin sign in"),
-    h("div", { className: "row" }, field("Email", email), field("Password", password)),
+  main.replaceChildren(h("form", { className: "card", style: "max-width:480px;margin:40px auto", onsubmit: submit },
+    h("h2", {}, "Admin Sign In"),
+    h("div", { className: "row" }, field("Email", email)),
+    h("div", { className: "row" }, field("Password", password)),
     h("button", { className: "primary" }, "Sign in")));
 }
 
