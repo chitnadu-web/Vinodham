@@ -41,7 +41,6 @@ internal fun VinodhamLauncher(
     val first = remember { FocusRequester() }
     val remote = usesTelevisionLayout()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val onlyLanguages = VinodhamAccess.catalog.onlyLanguages
 
     var update by remember { androidx.compose.runtime.mutableStateOf<VinodhamUpdateInfo?>(null) }
     LaunchedEffect(Unit) { update = runCatching { VinodhamUpdate.check(context) }.getOrNull() }
@@ -79,54 +78,59 @@ internal fun VinodhamLauncher(
                 .padding(horizontal = if (remote) 36.dp else 20.dp, vertical = if (remote) 26.dp else 18.dp),
             verticalArrangement = Arrangement.spacedBy(if (remote) 22.dp else 18.dp),
         ) {
-            // Top Brand Header — showcase the logo cleanly without duplicating "VINODHAM" text.
+            // Top brand header: logo + wordmark on the left, Settings and a menu on the right.
+            var menuOpen by remember { mutableStateOf(false) }
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = VinodhamColors.SurfaceElevated.copy(alpha = 0.72f),
-                    border = BorderStroke(1.dp, VinodhamColors.Amber.copy(alpha = 0.28f)),
-                    shadowElevation = 6.dp,
-                ) {
-                    Image(
-                        painter = painterResource(R.drawable.vinodham_mark),
-                        contentDescription = "Vinodham",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .height(if (remote) 46.dp else 40.dp)
-                            .widthIn(min = if (remote) 92.dp else 80.dp, max = if (remote) 136.dp else 116.dp)
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                    )
-                }
-                if (onlyLanguages.isNotEmpty()) {
+                Image(
+                    painter = painterResource(R.drawable.vinodham_logo),
+                    contentDescription = "Vinodham",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(if (remote) 64.dp else 52.dp),
+                )
+                Text(
+                    "VINODHAM",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 2.sp,
+                    color = VinodhamColors.Amber,
+                    maxLines = 1,
+                )
+                Spacer(Modifier.weight(1f))
+                LauncherActionPill("Settings", R.drawable.ic_nav_settings_gear, openSettings)
+                Box {
+                    val menuShape = RoundedCornerShape(50)
                     Surface(
-                        shape = RoundedCornerShape(50),
-                        color = VinodhamColors.Amber.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, VinodhamColors.Amber.copy(alpha = 0.35f)),
+                        onClick = { menuOpen = true },
+                        shape = menuShape,
+                        color = VinodhamColors.SurfaceElevated.copy(alpha = 0.85f),
+                        border = BorderStroke(1.dp, VinodhamColors.Border),
+                        modifier = Modifier.tvFocusHighlight(menuShape),
                     ) {
-                        Text(
-                            onlyLanguages.joinToString(" · "),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = VinodhamColors.AmberSoft,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        Text("⋮", color = VinodhamColors.TextPrimary, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 15.dp, vertical = 7.dp))
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false },
+                        containerColor = VinodhamColors.SurfaceElevated) {
+                        DropdownMenuItem(
+                            text = { Text("Check for update", color = VinodhamColors.TextPrimary) },
+                            onClick = {
+                                menuOpen = false
+                                scope.launch {
+                                    update = runCatching { VinodhamUpdate.check(context) }.getOrNull()
+                                    if (update == null) android.widget.Toast.makeText(context, "You have the latest version.", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Switch PIN", color = VinodhamColors.TextPrimary) },
+                            onClick = { menuOpen = false; VinodhamAccess.signOut(context) },
                         )
                     }
                 }
-                Spacer(Modifier.weight(1f))
-                LauncherActionPill("Check update", null) {
-                    scope.launch {
-                        update = runCatching { VinodhamUpdate.check(context) }.getOrNull()
-                        if (update == null) android.widget.Toast.makeText(context, "You have the latest version.", android.widget.Toast.LENGTH_SHORT).show()
-                    }
-                }
-                LauncherActionPill("Settings", R.drawable.ic_nav_settings_gear, openSettings)
-                LauncherActionPill("Switch PIN", R.drawable.ic_action_pin) { VinodhamAccess.signOut(context) }
             }
 
             // Headline greeting
@@ -200,7 +204,7 @@ internal fun VinodhamLauncher(
                     }
                 } else {
                     Column(
-                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                        Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         LauncherCard(
@@ -211,7 +215,7 @@ internal fun VinodhamLauncher(
                             accent = VinodhamColors.CrimsonBright,
                             gradient = listOf(Color(0xFF4B0C14), Color(0xFF200B12), Color(0xFF13131B)),
                             onClick = openLive,
-                            modifier = Modifier.fillMaxWidth().height(150.dp).focusRequester(first),
+                            modifier = Modifier.fillMaxWidth().weight(1f).focusRequester(first),
                         )
                         LauncherCard(
                             title = "Movies",
@@ -221,7 +225,7 @@ internal fun VinodhamLauncher(
                             accent = VinodhamColors.Amber,
                             gradient = listOf(Color(0xFF3A2509), Color(0xFF1C1612), Color(0xFF13131B)),
                             onClick = openMovies,
-                            modifier = Modifier.fillMaxWidth().height(150.dp),
+                            modifier = Modifier.fillMaxWidth().weight(1f),
                         )
                     }
                 }
