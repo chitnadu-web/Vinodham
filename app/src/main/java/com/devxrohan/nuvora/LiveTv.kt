@@ -62,6 +62,10 @@ internal data class LiveChannel(
     val title: ProviderTitle? = null,
     /** From a plugin the admin ticked for Sports. */
     val sports: Boolean = false,
+    /** Explicit country from Supabase playlist/repo tag or M3U tvg-country. */
+    val country: String = "",
+    /** Raw M3U group-title or CloudStream section name, used for country detection. */
+    val group: String = "",
 ) {
     val key get() = "$category|$source|$url"
 }
@@ -70,9 +74,9 @@ internal data class LiveChannel(
 internal fun ProviderRef.languageName(): String? = language?.takeIf { it.isNotBlank() }
     ?.let { java.util.Locale.forLanguageTag(it).getDisplayLanguage(java.util.Locale.ENGLISH).ifBlank { it } }
 
-private fun cloudChannel(category: String, title: ProviderTitle, sports: Boolean) = LiveChannel(
+private fun cloudChannel(category: String, title: ProviderTitle, sports: Boolean, defaultCountry: String = "") = LiveChannel(
     title.name.ifBlank { "Live channel" }, title.poster.orEmpty(), category, title.provider.languageName() ?: "Other",
-    title.provider.key, title.url, title.posterHeaders, title, sports)
+    title.provider.key, title.url, title.posterHeaders, title, sports, defaultCountry, category)
 
 private const val SPORTS = "Sports"
 // Always offered: most of their channels only turn up when the plugins are searched.
@@ -80,7 +84,7 @@ internal val MAIN_LANGUAGES = listOf("Telugu", "Tamil", "Malayalam", "Kannada", 
 private val LIVE_CATEGORY_DEFAULTS = listOf("Telugu", "Hindi", "English", "Sports", "Tamil", "Malayalam", "Kannada")
 
 // Lists tag names with a region, as in "IN| " or "ASIA-IN| "; channels are ordered by what follows.
-private val REGION_PREFIX = Regex("""^\s*\|?\s*[A-Za-z]{2,5}(?:[- ][A-Za-z]{2,3})?\s*[|:]\s*""")
+private val REGION_PREFIX = Regex("""^\s*\|?\s*([A-Za-z]{2,5}(?:[- ][A-Za-z]{2,3})?)\s*[|:]\s*""")
 
 private val BY_NAME = compareBy<LiveChannel, String>(String.CASE_INSENSITIVE_ORDER) { it.name.replaceFirst(REGION_PREFIX, "") }
 
@@ -88,15 +92,46 @@ private fun LiveChannel.inCategory(selected: String): Boolean =
     if (selected == SPORTS) sports || category.contains("sport", true)
     else language.equals(selected, true) || name.contains(selected, true) || category.contains(selected, true)
 
+private fun containsWord(haystack: String, word: String): Boolean {
+    if (haystack.isBlank() || word.isBlank()) return false
+    return Regex("""(?i)(?<![A-Za-z0-9])${Regex.escape(word)}(?![A-Za-z0-9])""").containsMatchIn(haystack)
+}
+
+internal fun LiveChannel.matchesCountry(target: VinodhamAccess.Country): Boolean {
+    val tokens = (listOf(target.name) + target.keywords).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    if (tokens.isEmpty()) return false
+    // 1. Explicit country tag from Supabase playlist/repo or M3U tvg-country.
+    if (country.isNotBlank()) {
+        if (country.equals(target.name, true) || tokens.any { country.equals(it, true) || containsWord(country, it) }) return true
+        return false
+    }
+    // 2. Leading region prefix in channel name, e.g. "IN| Star Plus", "AU: ABC News", "ASIA-IN| ...".
+    val prefixParts = REGION_PREFIX.find(name)?.groupValues?.getOrNull(1)
+        ?.split('-', ' ')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+    if (prefixParts.isNotEmpty() && prefixParts.any { part -> tokens.any { part.equals(it, true) } }) return true
+    // 3. M3U group-title, CloudStream section/category, language, or channel name.
+    for (token in tokens) {
+        if (token.length <= 3) {
+            if (group.equals(token, true) || category.equals(token, true) || containsWord(group, token)) return true
+        } else {
+            if (containsWord(group, token) || containsWord(category, token) ||
+                containsWord(language, token) || containsWord(name, token)) return true
+        }
+    }
+    return false
+}
+
 internal data class LiveLoad(val channels: List<LiveChannel>, val failedPlaylists: List<String>)
 
-/** Every typed word has to appear in the channel's name, category or language. */
+/** Every typed word has to appear in the channel's name, category, language, or country. */
 internal fun List<LiveChannel>.matching(query: String): List<LiveChannel> {
     val words = query.split(' ').filter { it.isNotBlank() }
     if (words.isEmpty()) return this
     return filter { channel ->
         words.all { word ->
-            channel.name.contains(word, true) || channel.category.contains(word, true) || channel.language.contains(word, true)
+            channel.name.contains(word, true) || channel.category.contains(word, true) ||
+                channel.language.contains(word, true) || channel.country.contains(word, true) ||
+                channel.group.contains(word, true)
         }
     }
 }
@@ -105,11 +140,13 @@ internal object LiveTv {
     private const val MAX_PLAYLIST_BYTES = 24 * 1024 * 1024
         private const val CACHE_MS = 10 * 60 * 1000L
 
-    /** Parses an M3U playlist. Category and language come from the admin's tags on the playlist, never from the file. */
+    /** Parses an M3U playlist. Admin tags set category/language/country; tvg-country & group-title assist country sorting. */
     fun parse(text: String, playlist: VinodhamAccess.Playlist): List<LiveChannel> {
         val channels = ArrayList<LiveChannel>()
         var name: String? = null
         var logo = ""
+        var tvgCountry = ""
+        var groupTitle = ""
         val headers = LinkedHashMap<String, String>()
         val attribute = Regex("""([A-Za-z0-9_-]+)="([^"]*)"""")
         for (raw in text.lineSequence()) {
@@ -118,6 +155,8 @@ internal object LiveTv {
                 line.startsWith("#EXTINF", ignoreCase = true) -> {
                     val attrs = attribute.findAll(line).associate { it.groupValues[1].lowercase() to it.groupValues[2] }
                     logo = attrs["tvg-logo"].orEmpty()
+                    tvgCountry = attrs["tvg-country"].orEmpty()
+                    groupTitle = attrs["group-title"].orEmpty()
                     name = line.substringAfterLast(',', "").trim().ifBlank { attrs["tvg-name"].orEmpty() }
                     headers.clear()
                 }
@@ -133,9 +172,16 @@ internal object LiveTv {
                 name != null -> {
                     if (line.startsWith("http://", true) || line.startsWith("https://", true) ||
                         line.startsWith("rtmp", true) || line.startsWith("rtsp", true)) {
-                        channels += LiveChannel(name, logo, playlist.category, playlist.language, playlist.name, line, headers.toMap())
+                        channels += LiveChannel(
+                            name, logo, playlist.category, playlist.language, playlist.name, line, headers.toMap(),
+                            country = playlist.country.ifBlank { tvgCountry },
+                            group = groupTitle,
+                        )
                     }
                     name = null
+                    logo = ""
+                    tvgCountry = ""
+                    groupTitle = ""
                     headers.clear()
                 }
             }
@@ -222,19 +268,50 @@ internal object LiveTv {
 @Composable
 internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, onPlay: (LiveChannel) -> Unit) {
     val playlists = VinodhamAccess.catalog.playlists
+    val repos = VinodhamAccess.catalog.repos
+    val countries = VinodhamAccess.catalog.countries
+    val installed by store.installed.collectAsState()
     var load by remember { mutableStateOf(LiveTv.cachedLoad(playlists)) }
+    var countryPicked by rememberSaveable { mutableStateOf(false) }
+    var selectedCountryName by rememberSaveable { mutableStateOf<String?>(null) }
     var category by rememberSaveable { mutableStateOf<String?>(null) }
     var search by rememberSaveable { mutableStateOf("") }
     val searchFocus = remember { FocusRequester() }
     val focus = LocalFocusManager.current
     LaunchedEffect(playlists) { load = LiveTv.load(playlists) }
 
+    val countryNames = remember(countries) { countries.map { it.name } }
+    LaunchedEffect(countryNames) {
+        if (countryNames.isEmpty()) {
+            selectedCountryName = null
+        } else if (!countryPicked && selectedCountryName == null) {
+            selectedCountryName = countryNames.first()
+        } else if (selectedCountryName != null && selectedCountryName !in countryNames) {
+            selectedCountryName = countryNames.first()
+        }
+    }
+    val selectedCountry = remember(countries, selectedCountryName) {
+        selectedCountryName?.let { name -> countries.firstOrNull { it.name.equals(name, true) } }
+    }
+    val showLanguageBar = countries.isEmpty() || selectedCountry?.hasLanguages == true
+    LaunchedEffect(showLanguageBar) {
+        if (!showLanguageBar) category = null
+    }
+
+    val pluginCountry = remember(installed, repos) {
+        installed.associate { plugin ->
+            val internal = plugin.metadata.internalName
+            val c = repos.firstOrNull { it.country.isNotBlank() && internal in it.plugins }?.country.orEmpty()
+            plugin.file to c
+        }
+    }
+
     val cloud = rememberContentRows(store, catalog, ContentArea.Live)
     val sports = rememberContentRows(store, catalog, ContentArea.Sports)
-    val cloudChannels = remember(cloud.rows, sports.rows) {
+    val cloudChannels = remember(cloud.rows, sports.rows, pluginCountry) {
         // Sports first, so a channel in both keeps its sports mark.
-        (sports.rows.flatMap { row -> row.titles.map { cloudChannel(row.name, it, true) } } +
-            cloud.rows.flatMap { row -> row.titles.map { cloudChannel(row.name, it, false) } })
+        (sports.rows.flatMap { row -> row.titles.map { cloudChannel(row.name, it, true, pluginCountry[it.provider.file].orEmpty()) } } +
+            cloud.rows.flatMap { row -> row.titles.map { cloudChannel(row.name, it, false, pluginCountry[it.provider.file].orEmpty()) } })
             .distinctBy { "${it.source}|${it.url}" }
     }
     val data = load
@@ -252,34 +329,57 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
     LaunchedEffect(categories) {
         if (category != null && category !in categories) category = null
     }
-    // A plugin's home page only carries some of its channels, so a search or a language asks the plugins as well.
+    // A plugin's home page only carries some of its channels, so a search, country, or language asks the plugins as well.
     val providers = remember(cloud.providers, sports.providers) { (cloud.providers + sports.providers).distinctBy { it.key } }
     var searching by remember { mutableStateOf(false) }
-    val found by produceState(emptyList<LiveChannel>(), search, category, providers, only, categories) {
+    val found by produceState(emptyList<LiveChannel>(), search, category, selectedCountry, showLanguageBar, providers, only, categories) {
         value = emptyList()
         val typed = search.trim().takeIf { it.length >= 2 }
-        val languages = when {
-            typed != null || category == SPORTS -> emptyList()
-            else -> category?.let(::listOf) ?: only.ifEmpty { categories.filter { it != SPORTS } }
+        val terms = when {
+            typed != null -> listOf(typed)
+            selectedCountry != null && !selectedCountry.hasLanguages -> listOf(selectedCountry.name)
+            category == SPORTS -> emptyList()
+            showLanguageBar -> category?.let(::listOf) ?: only.ifEmpty { categories.filter { it != SPORTS } }
+            else -> emptyList()
         }
-        val terms = typed?.let(::listOf) ?: languages
         searching = terms.isNotEmpty() && providers.isNotEmpty()
         if (!searching) return@produceState
         delay(600)
         for (term in terms) catalog.searchAll(providers, term) { _, section ->
             value = value + section.titles.filter { cloud.belongs(it) || sports.belongs(it) }.map {
-                val channel = cloudChannel(if (typed == null) term else "Search results", it, sports.belongs(it))
-                if (typed == null) channel.copy(language = term) else channel
+                val defaultCountry = pluginCountry[it.provider.file].orEmpty()
+                val channel = cloudChannel(if (typed == null) term else "Search results", it, sports.belongs(it), defaultCountry)
+                when {
+                    typed != null -> channel
+                    selectedCountry != null && !selectedCountry.hasLanguages -> channel.copy(country = channel.country.ifBlank { selectedCountry.name })
+                    else -> channel.copy(language = term)
+                }
             }
         }
         searching = false
     }
-    val visible = remember(channels, found, category, search, only, onlyCategories) {
+    val visible = remember(channels, found, selectedCountry, showLanguageBar, category, search, only, onlyCategories, countries) {
         (channels.matching(search) + found)
-            .filter { channel -> category?.let { channel.inCategory(it) } ?: true }
-            .filter { channel -> onlyCategories.isEmpty() || onlyCategories.any { channel.inCategory(it) } }
-            // Sports channels the admin ticked stay, whatever their language.
-            .filter { channel -> only.isEmpty() || channel.inCategory(SPORTS) || only.any { channel.inCategory(it) } }
+            .filter { channel ->
+                when {
+                    selectedCountry != null -> channel.matchesCountry(selectedCountry)
+                    countries.isNotEmpty() -> true
+                    else -> true
+                }
+            }
+            .filter { channel ->
+                if (!showLanguageBar) true
+                else category?.let { channel.inCategory(it) } ?: true
+            }
+            .filter { channel ->
+                if (!showLanguageBar) true
+                else onlyCategories.isEmpty() || onlyCategories.any { channel.inCategory(it) }
+            }
+            // Sports channels the admin ticked stay, whatever their language; non-India countries ignore Indian language filter.
+            .filter { channel ->
+                if (!showLanguageBar) true
+                else only.isEmpty() || channel.inCategory(SPORTS) || only.any { channel.inCategory(it) }
+            }
             .distinctBy { "${it.source}|${it.url}" }
             .sortedWith(BY_NAME)
     }
@@ -343,7 +443,15 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
                 )
             }
         }
-        FilterRow("Category", categories, category) { category = it }
+        if (countryNames.isNotEmpty()) {
+            FilterRow("Country", countryNames, selectedCountryName) {
+                countryPicked = true
+                selectedCountryName = it
+            }
+        }
+        if (showLanguageBar) {
+            FilterRow("Category", categories, category) { category = it }
+        }
         if (failed.isNotEmpty()) {
             val reasons = failed.map { it.substringAfterLast(" (").removeSuffix(")") }.distinct().joinToString()
             Surface(

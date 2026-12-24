@@ -19,14 +19,16 @@ import java.net.URL
  * publishable key; every table is closed to it. The server decides which playlists and repositories a PIN may use.
  */
 internal object VinodhamAccess {
-    data class Playlist(val id: String, val name: String, val url: String, val category: String, val language: String)
+    data class Country(val name: String, val keywords: List<String>, val hasLanguages: Boolean)
+    data class Playlist(val id: String, val name: String, val url: String, val category: String, val language: String, val country: String = "")
     /** [plugins] maps each ticked plugin to the sections the admin wants it in. */
     data class Repo(val id: String, val name: String, val url: String, val language: String,
-        val plugins: Map<String, Set<ContentArea>>)
+        val plugins: Map<String, Set<ContentArea>>, val country: String = "")
     /**
      * [onlyLanguages] is what the admin ticked for this PIN; empty means every language.
      * [onlyCategories] is the ordered Live TV categories enabled for this PIN; empty means default.
      * [onlyProviders] is the list of allowed plugin internal names for this PIN; empty means all repo-enabled plugins.
+     * [countries] is the ordered list of Live TV countries configured in Supabase for this PIN.
      */
     data class Catalog(
         val playlists: List<Playlist>,
@@ -34,6 +36,7 @@ internal object VinodhamAccess {
         val onlyLanguages: List<String> = emptyList(),
         val onlyCategories: List<String> = emptyList(),
         val onlyProviders: List<String> = emptyList(),
+        val countries: List<Country> = emptyList(),
     ) {
         /** Only languages that actually have content for this PIN. */
         val languages: List<String> get() = (playlists.map { it.language } + repos.map { it.language }).distinct().sorted()
@@ -95,16 +98,23 @@ internal object VinodhamAccess {
             }
         return Catalog(
             playlists = json.optJSONArray("playlists").mapObjects {
-                Playlist(it.getString("id"), it.getString("name"), it.getString("url"), it.getString("category"), it.getString("language"))
+                Playlist(it.getString("id"), it.getString("name"), it.getString("url"), it.getString("category"),
+                    it.getString("language"), it.optString("country"))
             },
             repos = json.optJSONArray("repos").mapObjects {
                 val plugins = it.optJSONArray("plugins") ?: JSONArray()
                 Repo(it.getString("id"), it.getString("name"), it.getString("url"), it.getString("language"),
-                    (0 until plugins.length()).associate { parsePlugin(plugins.getString(it)) })
+                    (0 until plugins.length()).associate { parsePlugin(plugins.getString(it)) },
+                    it.optString("country"))
             },
             onlyLanguages = json.optJSONArray("languages").toStringList(capitalize = true),
             onlyCategories = json.optJSONArray("categories").toStringList(capitalize = false),
             onlyProviders = json.optJSONArray("providers").toStringList(capitalize = false),
+            countries = json.optJSONArray("countries").mapObjects {
+                val name = it.optString("name").trim()
+                val kws = it.optString("keywords").split(',').map { k -> k.trim() }.filter { k -> k.isNotEmpty() }
+                Country(name, kws, it.optBoolean("has_languages", name.equals("India", ignoreCase = true)))
+            }.filter { it.name.isNotBlank() },
         )
     }
 

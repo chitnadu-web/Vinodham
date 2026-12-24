@@ -332,13 +332,13 @@ const LANGUAGES = ["Telugu", "Hindi", "Tamil", "Kannada", "Malayalam", "English"
 const LIVE_CATEGORIES = ["Telugu", "Hindi", "English", "Sports", "Tamil", "Malayalam", "Kannada"];
 const CATEGORIES = ["News", "Entertainment", "Sports", "Movies", "Music", "Kids", "Devotional"];
 const SECTIONS = { live: "Live TV", sports: "Sports", movies: "Movies", series: "Series" };
-const TABS = { pins: "PINs & Users", playlists: "Live Playlists", repos: "Movies & Series Sources", version: "App Update" };
+const TABS = { pins: "PINs & Users", countries: "Countries", playlists: "Live Playlists", repos: "Movies & Sources", version: "App Update" };
 
 const main = document.getElementById("main");
-let data = { pins: [], devices: [], grants: [], playlists: [], repos: [], reportedProviders: [], version: null };
+let data = { pins: [], devices: [], grants: [], countries: [], playlists: [], repos: [], reportedProviders: [], version: null };
 let tab = "pins";
 let openPin = null;
-let editing = { playlists: null, repos: null };
+let editing = { countries: null, playlists: null, repos: null };
 
 // Text is only ever added as text nodes, so names from plugin lists cannot inject markup.
 function h(tag, attrs, ...children) {
@@ -383,16 +383,17 @@ function action(fn) {
 }
 
 async function reload() {
-  const [pins, devices, grants, playlists, repos, reportedProviders, version] = await Promise.all([
+  const [pins, devices, grants, countries, playlists, repos, reportedProviders, version] = await Promise.all([
     run(db.from("vin_pins").select("*").order("created_at", { ascending: false })),
     run(db.from("vin_devices").select("*").order("last_login", { ascending: false })),
     run(db.from("vin_pin_grants").select("*").order("sort_order", { ascending: true })),
+    run(db.from("vin_countries").select("*").order("sort_order", { ascending: true }).order("name")),
     run(db.from("vin_playlists").select("*").order("name")),
     run(db.from("vin_repos").select("*").order("name")),
     run(db.from("vin_reported_providers").select("*").order("display_name")),
     run(db.from("vin_app_version").select("*").eq("id", 1)),
   ]);
-  data = { pins, devices, grants, playlists, repos, reportedProviders, version: version[0] };
+  data = { pins, devices, grants, countries, playlists, repos, reportedProviders, version: version[0] };
 }
 
 async function saved(text) {
@@ -558,15 +559,68 @@ function pinEditor(current) {
   }
   renderCategories();
 
+  // Live TV countries: manual list from vin_countries, toggle + custom order per PIN.
+  const allCountryNames = data.countries.filter(c => c.enabled).map(c => c.name);
+  const grantedCountries = grants.filter(grant => grant.kind === "country")
+    .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
+    .map(grant => grant.value);
+  const countryOrder = [
+    ...grantedCountries.filter(v => allCountryNames.some(c => c.toLowerCase() === v.toLowerCase()))
+      .map(v => allCountryNames.find(c => c.toLowerCase() === v.toLowerCase())),
+    ...allCountryNames.filter(c => !grantedCountries.some(v => v.toLowerCase() === c.toLowerCase())),
+  ];
+  const countryEnabled = new Set(grantedCountries.map(v => v.toLowerCase()));
+  const countryList = h("div", { className: "order-list" });
+  const countrySummary = h("span", { className: "muted" });
+
+  function renderCountries() {
+    const activeOrdered = countryOrder.filter(c => countryEnabled.has(c.toLowerCase()));
+    countrySummary.textContent = activeOrdered.length ? `Order: ${activeOrdered.join(" → ")}` : `All enabled countries (${allCountryNames.length})`;
+    if (!countryOrder.length) {
+      countryList.replaceChildren(h("p", { className: "muted" }, "Add countries in the Countries tab first."));
+      return;
+    }
+    countryList.replaceChildren(...countryOrder.map((ctry, idx) => {
+      const isOn = countryEnabled.has(ctry.toLowerCase());
+      const box = h("input", {
+        type: "checkbox",
+        checked: isOn,
+        onchange: () => { box.checked ? countryEnabled.add(ctry.toLowerCase()) : countryEnabled.delete(ctry.toLowerCase()); renderCountries(); showContent(); },
+      });
+      const up = h("button", { type: "button", disabled: idx === 0, title: "Move up", onclick: () => {
+        [countryOrder[idx - 1], countryOrder[idx]] = [countryOrder[idx], countryOrder[idx - 1]];
+        renderCountries(); showContent();
+      } }, "↑");
+      const down = h("button", { type: "button", disabled: idx === countryOrder.length - 1, title: "Move down", onclick: () => {
+        [countryOrder[idx], countryOrder[idx + 1]] = [countryOrder[idx + 1], countryOrder[idx]];
+        renderCountries(); showContent();
+      } }, "↓");
+      const meta = data.countries.find(c => c.name === ctry);
+      return h("div", { className: "order-item" + (isOn ? "" : " is-off") },
+        h("label", {}, h("span", { className: "order-pos" }, `#${idx + 1}`), box, ctry),
+        h("div", { className: "order-btns" },
+          meta?.has_languages ? badge("Languages", "amber") : null,
+          badge(isOn ? "Shown" : "Hidden", isOn ? "ok" : ""),
+          up, down));
+    }));
+  }
+  renderCountries();
+
   // Same rules as vin_get_catalog on the server.
   function showContent() {
     const allowed = (set, value) => !set.size || set.has(value.toLowerCase());
-    const playlists = data.playlists.filter(p => p.enabled && allowed(chosen.language, p.language) && (allowed(catEnabled, p.category) || allowed(catEnabled, p.language)));
+    const playlists = data.playlists.filter(p => {
+      if (!p.enabled) return false;
+      const pc = (p.country || "").trim();
+      if (pc && !allowed(countryEnabled, pc)) return false;
+      if (pc && pc.toLowerCase() !== "india") return true;
+      return allowed(chosen.language, p.language) && (allowed(catEnabled, p.category) || allowed(catEnabled, p.language));
+    });
     const repos = data.repos.filter(r => r.enabled);
     preview.replaceChildren(
       ...playlists.map(p => h("div", { className: "item" },
         h("div", {}, h("strong", {}, "Live: " + p.name),
-          h("div", { className: "badges" }, badge(p.category, "amber"), badge(p.language))),
+          h("div", { className: "badges" }, p.country ? badge(p.country, "ok") : null, badge(p.category, "amber"), badge(p.language))),
         h("button", { type: "button", onclick: () => edit("playlists", p.id) }, "Edit"))),
       ...repos.map(r => {
         const visiblePlugins = r.plugins.filter(p => allowed(chosen.provider, parsePlugin(p)[0]));
@@ -595,6 +649,7 @@ function pinEditor(current) {
     const wanted = [
       ...[...chosen.language].map((key, idx) => ({ pin: id, kind: "language", value: names.language.get(key), sort_order: idx })),
       ...catOrder.filter(c => catEnabled.has(c.toLowerCase())).map((c, idx) => ({ pin: id, kind: "category", value: c, sort_order: idx })),
+      ...countryOrder.filter(c => countryEnabled.has(c.toLowerCase())).map((c, idx) => ({ pin: id, kind: "country", value: c, sort_order: idx })),
       ...[...chosen.provider].map((key, idx) => ({ pin: id, kind: "provider", value: names.provider.get(key), sort_order: idx })),
     ];
     // Add/update before removing, so a failure part-way never leaves the PIN with wider access than before.
@@ -617,13 +672,18 @@ function pinEditor(current) {
     h("div", { className: "row" }, field("PIN (6 digits)", pin), field("Note / User Label", note), field("Expires (empty = never)", expires), field("Max devices", max)),
     h("div", { className: "checks" }, enabled.node),
     h("div", { className: "subpanel" },
-      h("div", { className: "subpanel-head" }, h("h3", {}, "Languages Filter")),
-      h("p", { className: "muted" }, "Tick specific languages (e.g. Telugu) to filter content. Leave all unticked to allow every language."),
-      languages),
+      h("div", { className: "subpanel-head" }, h("h3", {}, "Live TV Countries (Toggle & Order)"), countrySummary),
+      h("p", { className: "muted" }, "Leave all unticked to allow every enabled country. Tick specific countries and use ↑ / ↓ to set their order."),
+      countryList),
     h("div", { className: "subpanel" },
-      h("div", { className: "subpanel-head" }, h("h3", {}, "Live TV Categories (Toggle & Order)"), catSummary),
-      h("p", { className: "muted" }, "Tick the categories to show in the app's Live TV bar and use ↑ / ↓ to arrange their exact position."),
+      h("div", { className: "subpanel-head" }, h("h3", {}, "India Languages / Categories (Toggle & Order)"), catSummary),
+      h("p", { className: "muted" }, "Shown in the app when India is selected. Tick and use ↑ / ↓ to arrange their exact position."),
       catList),
+    h("div", { className: "subpanel" },
+      h("div", { className: "subpanel-head" }, h("h3", {}, "Languages Filter (India)"),
+      ),
+      h("p", { className: "muted" }, "Tick specific Indian languages (e.g. Telugu) to filter India channels & movies. Leave all unticked to allow every language."),
+      languages),
     h("div", { className: "subpanel" },
       h("div", { className: "subpanel-head" }, h("h3", {}, "Allowed Providers (Backend Control)")),
       h("p", { className: "muted" }, "Nothing ticked = all providers from enabled sources. Tick specific providers to restrict this PIN."),
@@ -677,12 +737,65 @@ const formButtons = (name, current, ...extra) => h("div", { className: "row", st
   h("button", { className: "primary" }, current ? "Save changes" : "Add"), extra,
   current ? h("button", { type: "button", onclick: () => { editing[name] = null; render(); } }, "Cancel") : null);
 
+function countriesTab() {
+  const current = data.countries.find(row => row.id === editing.countries);
+  const name = h("input", { value: current?.name || "", required: true, placeholder: "e.g. India, Australia, USA, UK" });
+  const keywords = h("input", { value: current?.keywords || "", placeholder: "Comma-separated codes/keywords, e.g. AU, AUS, Australia" });
+  const hasLangs = check("Show Language / Category filter (use for India)", current ? !!current.has_languages : false);
+  const enabled = check("Enabled", current ? current.enabled : true);
+  const submit = action(() => saveRow("vin_countries", current, {
+    name: name.value.trim(),
+    keywords: keywords.value.trim(),
+    has_languages: hasLangs.box.checked,
+    enabled: enabled.box.checked,
+    sort_order: current ? current.sort_order : data.countries.length,
+  }, "countries"));
+
+  const move = (idx, dir) => action(async () => {
+    const a = data.countries[idx];
+    const b = data.countries[idx + dir];
+    if (!a || !b) return;
+    await run(db.from("vin_countries").update({ sort_order: idx + dir }).eq("id", a.id));
+    await run(db.from("vin_countries").update({ sort_order: idx }).eq("id", b.id));
+    await saved("Country order updated.");
+  });
+
+  const list = h("div", { className: "card" },
+    h("h2", {}, `Countries (${data.countries.length})`),
+    h("p", { className: "muted" }, "Channels from M3U files and CloudStream repos are automatically matched into these countries using playlist/repo tags, M3U tvg-country/group-title, and the match keywords below."),
+    data.countries.length
+      ? h("div", { className: "order-list" }, data.countries.map((c, idx) =>
+          h("div", { className: "order-item" + (c.enabled ? "" : " is-off") },
+            h("div", {},
+              h("div", {}, h("span", { className: "order-pos" }, `#${idx + 1} `), h("strong", {}, c.name)),
+              h("div", { className: "muted" }, c.keywords || "Matches country name only"),
+              h("div", { className: "badges" },
+                c.has_languages ? badge("Language filter ON", "amber") : badge("Country only"),
+                badge(c.enabled ? "Enabled" : "Disabled", c.enabled ? "ok" : ""))),
+            h("div", { className: "order-btns" },
+              h("button", { type: "button", disabled: idx === 0, title: "Move up", onclick: move(idx, -1) }, "↑"),
+              h("button", { type: "button", disabled: idx === data.countries.length - 1, title: "Move down", onclick: move(idx, 1) }, "↓"),
+              h("button", { type: "button", onclick: () => edit("countries", c.id) }, "Edit"),
+              h("button", { type: "button", className: "danger", onclick: remove("vin_countries", "id", c.id, `Delete country ${c.name}?`) }, "Delete")))))
+      : h("p", { className: "muted" }, "No countries added yet."));
+
+  return [
+    h("form", { className: "card", onsubmit: submit },
+      h("h2", {}, current ? `Edit Country: ${current.name}` : "Add Country"),
+      h("div", { className: "row" }, field("Country Name", name), field("Match Keywords / Codes (comma-separated)", keywords)),
+      h("div", { className: "checks" }, hasLangs.node, enabled.node),
+      formButtons("countries", current)),
+    list,
+  ];
+}
+
 function playlistsTab() {
   const current = data.playlists.find(row => row.id === editing.playlists);
   const name = h("input", { value: current?.name || "", required: true, placeholder: "e.g. Telugu Live Channels" });
   const url = h("input", { type: "url", value: current?.url || "", required: true, placeholder: "https://…/playlist.m3u" });
   const category = h("input", { value: current?.category || "", required: true, list: "categories", placeholder: "e.g. Sports, News" });
   const language = h("input", { value: current?.language || "Telugu", required: true, list: "languages" });
+  const country = h("input", { value: current?.country || "", list: "countries", placeholder: "Auto-detect (or pick country)" });
   const enabled = check("Enabled", current ? current.enabled : true);
   const result = h("p", { className: "muted" });
   const test = action(async () => {
@@ -697,16 +810,19 @@ function playlistsTab() {
     }
   });
   const submit = action(() => saveRow("vin_playlists", current,
-    { name: name.value.trim(), url: url.value.trim(), category: category.value.trim(), language: language.value.trim(), enabled: enabled.box.checked }, "playlists"));
+    { name: name.value.trim(), url: url.value.trim(), category: category.value.trim(), language: language.value.trim(), country: country.value.trim(), enabled: enabled.box.checked }, "playlists"));
   return [
     h("form", { className: "card", onsubmit: submit },
       h("h2", {}, current ? "Edit Playlist" : "Add Live TV Playlist (M3U)"),
-      h("div", { className: "row" }, field("Name", name), field("Category", category), field("Language", language)),
+      h("div", { className: "row" }, field("Name", name), field("Country (optional)", country), field("Category", category), field("Language", language)),
       h("div", { className: "row" }, field("Playlist URL", url)),
       h("div", { className: "checks" }, enabled.node),
       formButtons("playlists", current, h("button", { type: "button", onclick: test }, "Test Link")),
-      result, suggestions("categories", [...CATEGORIES, ...data.playlists.map(p => p.category)]), suggestions("languages", LANGUAGES)),
-    contentList("playlists", data.playlists, p => `${p.category} · ${p.language} · ${p.url}`, "vin_playlists"),
+      result,
+      suggestions("countries", data.countries.map(c => c.name)),
+      suggestions("categories", [...CATEGORIES, ...data.playlists.map(p => p.category)]),
+      suggestions("languages", LANGUAGES)),
+    contentList("playlists", data.playlists, p => `${p.country ? p.country + " · " : ""}${p.category} · ${p.language} · ${p.url}`, "vin_playlists"),
   ];
 }
 
@@ -734,6 +850,7 @@ function reposTab() {
   const name = h("input", { value: current?.name || "", required: true, placeholder: "e.g. Main Repo" });
   const url = h("input", { type: "url", value: current?.url || "", required: true, placeholder: "https://…/repo.json" });
   const language = h("input", { value: current?.language || "Telugu", required: true, list: "languages" });
+  const country = h("input", { value: current?.country || "", list: "countries", placeholder: "Auto-detect (or pick country)" });
   const enabled = check("Enabled", current ? current.enabled : true);
   const chosen = new Map((current?.plugins || []).map(parsePlugin));
   const count = h("span", { className: "badge amber" });
@@ -767,11 +884,11 @@ function reposTab() {
   };
   showCount();
   const submit = action(() => saveRow("vin_repos", current,
-    { name: name.value.trim(), url: url.value.trim(), language: language.value.trim(), enabled: enabled.box.checked,
+    { name: name.value.trim(), url: url.value.trim(), language: language.value.trim(), country: country.value.trim(), enabled: enabled.box.checked,
       plugins: [...chosen].map(([plugin, sections]) => `${plugin}|${Object.keys(SECTIONS).filter(key => sections.has(key)).join(",")}`) }, "repos"));
   const form = h("form", { className: "card", onsubmit: submit },
     h("h2", {}, current ? "Edit Source" : "Add CloudStream Repository"),
-    h("div", { className: "row" }, field("Name (admin label)", name), field("Language", language)),
+    h("div", { className: "row" }, field("Name (admin label)", name), field("Country (optional)", country), field("Language", language)),
     h("div", { className: "row" }, field("Repository URL", url), h("button", { type: "button", onclick: load }, "Load Plugins")),
     h("div", { className: "checks" }, enabled.node),
     h("div", { className: "subpanel" },
@@ -780,10 +897,11 @@ function reposTab() {
       h("div", { className: "row" }, filter, h("button", { type: "button", onclick: () => { chosen.clear(); draw(); } }, "Untick All")),
       list),
     formButtons("repos", current),
+    suggestions("countries", data.countries.map(c => c.name)),
     suggestions("languages", LANGUAGES));
   if (current) load();
   return [form, contentList("repos", data.repos,
-    r => `${r.language} · ${r.plugins.length} plugin(s) selected · ${r.url}`, "vin_repos")];
+    r => `${r.country ? r.country + " · " : ""}${r.language} · ${r.plugins.length} plugin(s) selected · ${r.url}`, "vin_repos")];
 }
 
 /* ---------- App update ---------- */
@@ -812,8 +930,8 @@ function versionTab() {
 function render() {
   document.getElementById("tabs").replaceChildren(...Object.entries(TABS).map(([key, label]) =>
     h("button", { className: "tab" + (key === tab ? " active" : ""),
-      onclick: () => { tab = key; editing = { playlists: null, repos: null }; render(); } }, label)));
-  const view = { pins: pinsTab, playlists: playlistsTab, repos: reposTab, version: versionTab }[tab];
+      onclick: () => { tab = key; editing = { countries: null, playlists: null, repos: null }; render(); } }, label)));
+  const view = { pins: pinsTab, countries: countriesTab, playlists: playlistsTab, repos: reposTab, version: versionTab }[tab];
   main.replaceChildren(...view().filter(Boolean));
 }
 
@@ -845,11 +963,13 @@ async function start() {
       h("p", {}, h("code", {}, `update auth.users set raw_app_meta_data = raw_app_meta_data || '{"role":"admin"}' where email = '${session.user.email.replaceAll("'", "''")}';`))));
   }
   try {
-    // Selecting the column by name fails clearly if migration 002 or 004 has not been run.
+    // Selecting columns/tables by name fails clearly if a migration has not been run yet.
     const probe = await db.from("vin_repos").select("plugins").limit(1);
     if (probe.error) throw new Error(`${probe.error.message}. Run supabase/migrations/002_vinodham_plugin_selection.sql in the Supabase SQL editor, then reload this page.`);
     const probe004 = await db.from("vin_pin_grants").select("sort_order").limit(1);
     if (probe004.error) throw new Error(`${probe004.error.message}. Run supabase/migrations/004_vinodham_live_categories_order.sql in the Supabase SQL editor, then reload this page.`);
+    const probe006 = await db.from("vin_countries").select("id").limit(1);
+    if (probe006.error) throw new Error(`${probe006.error.message}. Run supabase/migrations/006_vinodham_countries.sql in the Supabase SQL editor, then reload this page.`);
     await reload();
     render();
   } catch (error) {
