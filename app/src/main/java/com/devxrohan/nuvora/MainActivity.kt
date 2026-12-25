@@ -232,7 +232,6 @@ class MainActivity : com.lagradost.cloudstream3.MainActivity() {
                 }
                 NuvoraTheme {
                     PinGate {
-                    if (preferences.setupComplete) {
                         val discoveryCache = remember { ExploreDiscoveryCache() }
                         CompositionLocalProvider(LocalExploreDiscoveryCache provides discoveryCache) {
                             NuvoraApp(preferences, repository, catalog, anime, library, providers, history, addons, downloads,
@@ -240,11 +239,6 @@ class MainActivity : com.lagradost.cloudstream3.MainActivity() {
                                 downloadRequests.collectAsState().value, extensionUpdateRequests.collectAsState().value,
                                 ::notifyExtensionUpdates, { playbackActive = it })
                         }
-                    } else {
-                        FirstRunSetup(preferences, repository) {
-                            requestUpdatePermission(openSettingsIfAlreadyAsked = true)
-                        }
-                    }
                     }
                     val manuallyRequested by appUpdateRequested.collectAsState()
                     val available = appUpdate?.takeIf { preferences.notifyAppUpdates && reopenCount >= remindAt }
