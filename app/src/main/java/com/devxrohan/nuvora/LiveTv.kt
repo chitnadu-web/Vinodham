@@ -195,7 +195,9 @@ private fun List<LiveChannel>.sortedByDisplayName(): List<LiveChannel> =
         .map { it.first }
 
 private fun LiveChannel.inCategory(selected: String): Boolean =
-    if (selected == SPORTS) sports || category.contains("sport", true) || group.contains("sport", true)
+    if (selected == SPORTS) sports || category.contains("sport", true) || group.contains("sport", true) ||
+        name.contains("sport", true) || name.contains("sony ten", true) ||
+        containsWord(name, "cricket") || containsWord(name, "espn") || containsWord(name, "willow")
     else language.equals(selected, true) || name.contains(selected, true) || category.contains(selected, true)
 
 internal fun LiveChannel.matchesCountry(target: VinodhamAccess.Country): Boolean {
