@@ -29,6 +29,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -45,12 +46,15 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
+@Immutable
 internal data class LiveChannel(
     val name: String,
     val logo: String,
@@ -71,6 +75,14 @@ internal data class LiveChannel(
     val alternates: List<LiveChannel> = emptyList(),
 ) {
     val key get() = "$category|$source|$url"
+}
+
+/** Reference-equality wrapper so Compose never runs O(N) deep List<LiveChannel>.equals() on the Main Thread. */
+@Immutable
+private class ChannelListRef(val items: List<LiveChannel>) {
+    companion object {
+        val EMPTY = ChannelListRef(emptyList())
+    }
 }
 
 /** The language a plugin declares for itself, spelled out. */
@@ -161,7 +173,7 @@ internal fun mergeDuplicateChannels(channels: List<LiveChannel>): List<LiveChann
                 name = cleanChannelDisplayName(best.name),
                 logo = bestLogo,
                 sports = ranked.any { it.sports },
-                alternates = ranked.drop(1),
+                alternates = ranked.drop(1).take(12),
             )
         }
     }
@@ -329,28 +341,39 @@ internal object LiveTv {
         load
     }
 
-    private val logos = object : LruCache<String, Bitmap>(80) {}
+    private val logos = object : LruCache<String, ImageBitmap>(100) {}
+    private val failedLogos = object : LruCache<String, Boolean>(500) {}
+    private val logoGate = Semaphore(6)
 
-    suspend fun logo(address: String, headers: Map<String, String> = emptyMap()): Bitmap? {
+    suspend fun logo(address: String, headers: Map<String, String> = emptyMap()): ImageBitmap? {
         if (address.isBlank()) return null
         logos.get(address)?.let { return it }
-        return withContext(Dispatchers.IO) {
-            runCatching {
-                val connection = (URL(address).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 8000
-                    readTimeout = 8000
-                    headers.forEach { (name, value) -> setRequestProperty(name, value) }
-                }
-                try {
-                    val bytes = connection.inputStream.use { readUpTo(it, 2 * 1024 * 1024) }
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                    val options = BitmapFactory.Options().apply { inSampleSize = (bounds.outWidth / 256).coerceAtLeast(1) }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.also { logos.put(address, it) }
-                } finally {
-                    connection.disconnect()
-                }
-            }.getOrNull()
+        if (failedLogos.get(address) == true) return null
+        return logoGate.withPermit {
+            logos.get(address)?.let { return@withPermit it }
+            if (failedLogos.get(address) == true) return@withPermit null
+            withContext(Dispatchers.IO) {
+                val decoded = runCatching {
+                    val connection = (URL(address).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 4000
+                        readTimeout = 4000
+                        headers.forEach { (name, value) -> setRequestProperty(name, value) }
+                    }
+                    try {
+                        if (connection.responseCode !in 200..299) return@runCatching null
+                        val bytes = connection.inputStream.use { readUpTo(it, 512 * 1024) }
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+                        val options = BitmapFactory.Options().apply { inSampleSize = (bounds.outWidth / 256).coerceAtLeast(1) }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
+                    } finally {
+                        connection.disconnect()
+                    }
+                }.getOrNull()
+                if (decoded != null) logos.put(address, decoded) else failedLogos.put(address, true)
+                decoded
+            }
         }
     }
 }
@@ -414,15 +437,19 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
 
     val cloud = rememberContentRows(store, catalog, ContentArea.Live)
     val sports = rememberContentRows(store, catalog, ContentArea.Sports)
-    val cloudChannels = remember(cloud.rows, sports.rows, pluginCountry) {
-        // Sports first, so a channel in both keeps its sports mark.
-        (sports.rows.flatMap { row -> row.titles.map { cloudChannel(row.name, it, true, pluginCountry[it.provider.file].orEmpty()) } } +
-            cloud.rows.flatMap { row -> row.titles.map { cloudChannel(row.name, it, false, pluginCountry[it.provider.file].orEmpty()) } })
-            .distinctBy { "${it.source}|${it.url}" }
+    val cloudRef by produceState(ChannelListRef.EMPTY, cloud.rows, sports.rows, pluginCountry) {
+        value = withContext(Dispatchers.Default) {
+            // Sports first, so a channel in both keeps its sports mark.
+            val built = (sports.rows.flatMap { row -> row.titles.map { cloudChannel(row.name, it, true, pluginCountry[it.provider.file].orEmpty()) } } +
+                cloud.rows.flatMap { row -> row.titles.map { cloudChannel(row.name, it, false, pluginCountry[it.provider.file].orEmpty()) } })
+                .distinctBy { "${it.source}|${it.url}" }
+            ChannelListRef(built)
+        }
     }
     val data = load
-    val channels = remember(data, cloudChannels) { data?.channels.orEmpty() + cloudChannels }
-    if (data == null && channels.isEmpty()) {
+    val dataRef = remember(data) { ChannelListRef(data?.channels.orEmpty()) }
+    val hasAnyChannels = dataRef.items.isNotEmpty() || cloudRef.items.isNotEmpty()
+    if (data == null && !hasAnyChannels) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         return
     }
@@ -433,8 +460,8 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
     // A plugin's home page only carries some of its channels, so a search, country, or language asks the plugins as well.
     val providers = remember(cloud.providers, sports.providers) { (cloud.providers + sports.providers).distinctBy { it.key } }
     var searching by remember { mutableStateOf(false) }
-    val found by produceState(emptyList<LiveChannel>(), search, category, selectedCountry, showLanguageBar, isLocalTab, isSportsBrowse, providers, only, categories) {
-        value = emptyList()
+    val foundRef by produceState(ChannelListRef.EMPTY, search, category, selectedCountry, showLanguageBar, isLocalTab, isSportsBrowse, providers, only, categories) {
+        value = ChannelListRef.EMPTY
         val typed = search.trim().takeIf { it.length >= 2 }
         val terms = when {
             typed != null -> listOf(typed)
@@ -447,33 +474,46 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
         searching = terms.isNotEmpty() && providers.isNotEmpty()
         if (!searching) return@produceState
         delay(600)
-        for (term in terms) catalog.searchAll(providers, term) { _, section ->
-            value = value + section.titles.filter { cloud.belongs(it) || sports.belongs(it) }.map {
-                val defaultCountry = pluginCountry[it.provider.file].orEmpty()
-                val channel = cloudChannel(if (typed == null) term else "Search results", it, sports.belongs(it), defaultCountry)
-                when {
-                    typed != null -> channel
-                    selectedCountry != null && !selectedCountry.hasLanguages -> channel.copy(country = channel.country.ifBlank { selectedCountry.name })
-                    else -> channel.copy(language = term)
+        val collected = ArrayList<LiveChannel>()
+        for (term in terms) {
+            val batch = ArrayList<LiveChannel>()
+            catalog.searchAll(providers, term) { _, section ->
+                val mapped = section.titles.filter { cloud.belongs(it) || sports.belongs(it) }.map {
+                    val defaultCountry = pluginCountry[it.provider.file].orEmpty()
+                    val channel = cloudChannel(if (typed == null) term else "Search results", it, sports.belongs(it), defaultCountry)
+                    when {
+                        typed != null -> channel
+                        selectedCountry != null && !selectedCountry.hasLanguages -> channel.copy(country = channel.country.ifBlank { selectedCountry.name })
+                        else -> channel.copy(language = term)
+                    }
                 }
+                if (mapped.isNotEmpty()) synchronized(batch) { batch.addAll(mapped) }
+            }
+            if (batch.isNotEmpty()) {
+                collected.addAll(batch)
+                value = ChannelListRef(collected.toList())
             }
         }
         searching = false
     }
-    val mergedChannels by produceState(emptyList<LiveChannel>(), channels, found) {
+    val mergedRef by produceState(ChannelListRef.EMPTY, dataRef, cloudRef, foundRef) {
         value = withContext(Dispatchers.Default) {
-            mergeDuplicateChannels((channels + found).distinctBy { "${it.source}|${it.url}" })
+            val all = ArrayList<LiveChannel>(dataRef.items.size + cloudRef.items.size + foundRef.items.size)
+            all.addAll(dataRef.items)
+            all.addAll(cloudRef.items)
+            all.addAll(foundRef.items)
+            ChannelListRef(mergeDuplicateChannels(all.distinctBy { "${it.source}|${it.url}" }))
         }
     }
     val favKey: Any = if (selectedCountryName == TAB_FAVORITES) favIds else Unit
     val recentKey: Any = if (selectedCountryName == TAB_RECENT) recentIds else Unit
-    val visible by produceState(
-        emptyList<LiveChannel>(),
-        mergedChannels, selectedCountryName, isSportsBrowse, selectedCountry, showLanguageBar, category, search, only, onlyCategories, favKey, recentKey,
+    val visibleRef by produceState(
+        ChannelListRef.EMPTY,
+        mergedRef, selectedCountryName, isSportsBrowse, selectedCountry, showLanguageBar, category, search, only, onlyCategories, favKey, recentKey,
     ) {
         value = withContext(Dispatchers.Default) {
-            val base = mergedChannels.matching(search)
-            when {
+            val base = mergedRef.items.matching(search)
+            val filtered = when {
                 selectedCountryName == TAB_FAVORITES -> base.filter { ch ->
                     LiveTvMemory.channelId(ch) in favIds || ch.alternates.any { LiveTvMemory.channelId(it) in favIds }
                 }.sortedByDisplayName()
@@ -510,14 +550,16 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
                     }
                     .sortedByDisplayName()
             }
+            ChannelListRef(filtered)
         }
     }
-    LaunchedEffect(visible) {
-        if (visible.isNotEmpty()) LiveTvMemory.loadedChannels = visible
+    val visible = visibleRef.items
+    LaunchedEffect(visibleRef) {
+        if (visibleRef.items.isNotEmpty()) LiveTvMemory.loadedChannels = visibleRef.items
     }
     val grid = rememberLazyGridState()
     // The grid follows its first item when the list changes; at the top it must stay at the top instead.
-    remember(visible) {
+    remember(visibleRef) {
         Snapshot.withoutReadObservation {
             if (grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset == 0) grid.requestScrollToItem(0)
         }
@@ -629,8 +671,8 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
                                 cloud.loading || sports.loading -> "Loading channels…"
                                 selectedCountryName == TAB_FAVORITES -> "Tap ★ on any channel to save it to Favorites."
                                 selectedCountryName == TAB_RECENT -> "Channels you watch will appear here."
-                                channels.isEmpty() && failed.isNotEmpty() -> "Could not load the channels. Check your connection and try again."
-                                channels.isEmpty() -> "No live channels are available for your PIN yet."
+                                !hasAnyChannels && failed.isNotEmpty() -> "Could not load the channels. Check your connection and try again."
+                                !hasAnyChannels -> "No live channels are available for your PIN yet."
                                 search.isNotBlank() -> "No channels match \"${search.trim()}\"."
                                 isSportsBrowse || category == SPORTS -> "No sports channels yet."
                                 else -> "No channels match this filter."
@@ -730,7 +772,7 @@ internal fun ChannelCard(
     val remote = usesTelevisionLayout()
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(14.dp)
-    val logo by produceState<Bitmap?>(null, channel.logo) { value = LiveTv.logo(channel.logo, channel.headers) }
+    val logo by produceState<ImageBitmap?>(null, channel.logo) { value = LiveTv.logo(channel.logo, channel.headers) }
     val monogram = remember(channel.name) {
         channel.name.split(" ").filter { it.isNotBlank() }.take(2).joinToString("") { it.first().uppercase() }.ifBlank { "TV" }
     }
@@ -763,7 +805,7 @@ internal fun ChannelCard(
                 val bitmap = logo
                 if (bitmap != null) {
                     Image(
-                        bitmap.asImageBitmap(),
+                        bitmap,
                         contentDescription = null,
                         modifier = Modifier.fillMaxSize().padding(6.dp),
                         contentScale = ContentScale.Fit,
