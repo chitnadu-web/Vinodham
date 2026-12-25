@@ -34,12 +34,15 @@ import kotlinx.coroutines.launch
 
 private const val RECHECK_MS = 5L * 60 * 1000
 
-/** Shows [content] only after a valid PIN. A saved PIN is re-verified on launch and every few minutes afterwards. */
+/** Shows [content] only after a valid PIN. A saved PIN restores immediately and re-verifies silently on launch and every few minutes afterwards. */
 @Composable
 internal fun PinGate(content: @Composable () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var checking by remember { mutableStateOf(VinodhamAccess.savedPin(context) != null) }
+    val restored = remember {
+        VinodhamAccess.signedIn || VinodhamAccess.continueOffline(context)
+    }
+    var checking by remember { mutableStateOf(!restored && VinodhamAccess.savedPin(context) != null) }
     var message by remember { mutableStateOf("") }
     var pin by remember { mutableStateOf("") }
 
@@ -48,7 +51,7 @@ internal fun PinGate(content: @Composable () -> Unit) {
         when (val verdict = VinodhamAccess.refresh(context)) {
             VinodhamAccess.Verdict.Ok -> Unit
             is VinodhamAccess.Verdict.Rejected -> message = verdict.message
-            VinodhamAccess.Verdict.Offline -> if (!VinodhamAccess.continueOffline(context)) {
+            VinodhamAccess.Verdict.Offline -> if (!VinodhamAccess.signedIn && !VinodhamAccess.continueOffline(context)) {
                 message = "Connect to the internet to verify your PIN."
             }
         }
@@ -66,6 +69,14 @@ internal fun PinGate(content: @Composable () -> Unit) {
 
     if (VinodhamAccess.signedIn) {
         content()
+        return
+    }
+
+    if (checking) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            AtlasBackdrop()
+            CircularProgressIndicator(color = VinodhamColors.Crimson)
+        }
         return
     }
 
