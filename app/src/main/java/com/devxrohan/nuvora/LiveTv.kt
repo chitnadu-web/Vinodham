@@ -91,6 +91,8 @@ private val REGION_PREFIX = Regex("""^\s*\|?\s*([A-Za-z]{2,5}(?:[- ][A-Za-z]{2,3
 private val BRACKET_TAG = Regex("""\s*[\(\[][^\)\]]*[\)\]]\s*""")
 private val QUALITY_WORD = Regex("""(?i)\b(?:4k|uhd|fhd|hd|sd|hevc|h265|2160p|1080p|720p|576p|480p|396p|360p|240p)\b""")
 private val NON_ALNUM = Regex("""[^a-z0-9]+""")
+private val MULTI_SPACE = Regex("""\s{2,}""")
+private val M3U_ATTR = Regex("""([A-Za-z0-9_-]+)="([^"]*)"""")
 
 internal fun channelMergeKey(rawName: String): String {
     val stripped = rawName
@@ -106,18 +108,34 @@ private fun cleanChannelDisplayName(rawName: String): String {
     val cleaned = rawName
         .replaceFirst(REGION_PREFIX, "")
         .replace(BRACKET_TAG, " ")
-        .replace(Regex("""\s{2,}"""), " ")
+        .replace(MULTI_SPACE, " ")
         .trim()
     return cleaned.ifBlank { rawName.trim() }
 }
 
+/** Zero-allocation case-insensitive whole-word check (replaces per-call Regex compilation that caused ANRs). */
+private fun containsWord(haystack: String, word: String): Boolean {
+    if (haystack.isEmpty() || word.isEmpty() || word.length > haystack.length) return false
+    var from = 0
+    while (from <= haystack.length - word.length) {
+        val idx = haystack.indexOf(word, from, ignoreCase = true)
+        if (idx < 0) return false
+        val beforeOk = idx == 0 || !haystack[idx - 1].isLetterOrDigit()
+        val end = idx + word.length
+        val afterOk = end == haystack.length || !haystack[end].isLetterOrDigit()
+        if (beforeOk && afterOk) return true
+        from = idx + 1
+    }
+    return false
+}
+
 private fun channelQualityScore(ch: LiveChannel): Int {
-    val n = ch.name.lowercase()
+    val n = ch.name
     val res = when {
-        "2160" in n || "4k" in n || "uhd" in n -> 400
-        "1080" in n || "fhd" in n -> 300
-        "720" in n || Regex("""\bhd\b""").containsMatchIn(n) -> 200
-        "480" in n || "396" in n || "360" in n || Regex("""\bsd\b""").containsMatchIn(n) -> 60
+        n.contains("2160", true) || n.contains("4k", true) || n.contains("uhd", true) -> 400
+        n.contains("1080", true) || n.contains("fhd", true) -> 300
+        n.contains("720", true) || containsWord(n, "hd") -> 200
+        n.contains("480", true) || n.contains("396", true) || n.contains("360", true) || containsWord(n, "sd") -> 60
         else -> 120
     }
     val logoBonus = if (ch.logo.isNotBlank()) 20 else 0
@@ -128,12 +146,12 @@ private fun channelQualityScore(ch: LiveChannel): Int {
 /** Merges duplicate live channels across playlists/languages/plugins into one card with switchable alternate sources. */
 internal fun mergeDuplicateChannels(channels: List<LiveChannel>): List<LiveChannel> {
     if (channels.size <= 1) return channels
-    val groups = LinkedHashMap<String, MutableList<LiveChannel>>()
+    val groups = LinkedHashMap<String, MutableList<LiveChannel>>(channels.size)
     for (ch in channels) {
         groups.getOrPut(channelMergeKey(ch.name)) { ArrayList(2) }.add(ch)
     }
     return groups.values.map { list ->
-        val unique = list.distinctBy { "${it.source}|${it.url}" }
+        val unique = if (list.size == 1) list else list.distinctBy { "${it.source}|${it.url}" }
         if (unique.size == 1) {
             unique.first()
         } else {
@@ -150,39 +168,49 @@ internal fun mergeDuplicateChannels(channels: List<LiveChannel>): List<LiveChann
     }
 }
 
-private val BY_NAME = compareBy<LiveChannel, String>(String.CASE_INSENSITIVE_ORDER) { it.name.replaceFirst(REGION_PREFIX, "") }
+private fun List<LiveChannel>.sortedByDisplayName(): List<LiveChannel> =
+    map { it to it.name.replaceFirst(REGION_PREFIX, "").lowercase() }
+        .sortedBy { it.second }
+        .map { it.first }
 
 private fun LiveChannel.inCategory(selected: String): Boolean =
     if (selected == SPORTS) sports || category.contains("sport", true)
     else language.equals(selected, true) || name.contains(selected, true) || category.contains(selected, true)
 
-private fun containsWord(haystack: String, word: String): Boolean {
-    if (haystack.isBlank() || word.isBlank()) return false
-    return Regex("""(?i)(?<![A-Za-z0-9])${Regex.escape(word)}(?![A-Za-z0-9])""").containsMatchIn(haystack)
-}
-
 internal fun LiveChannel.matchesCountry(target: VinodhamAccess.Country): Boolean {
-    val tokens = (listOf(target.name) + target.keywords).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-    if (tokens.isEmpty()) return false
+    val tokens = target.keywords
     // 1. Explicit country tag from Supabase playlist/repo or M3U tvg-country.
     if (country.isNotBlank()) {
-        if (country.equals(target.name, true) || tokens.any { country.equals(it, true) || containsWord(country, it) }) return true
+        if (country.equals(target.name, true) || containsWord(country, target.name)) return true
+        for (t in tokens) {
+            if (country.equals(t, true) || containsWord(country, t)) return true
+        }
         return false
     }
     // 2. Leading region prefix in channel name, e.g. "IN| Star Plus", "AU: ABC News", "ASIA-IN| ...".
-    val prefixParts = REGION_PREFIX.find(name)?.groupValues?.getOrNull(1)
-        ?.split('-', ' ')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
-    if (prefixParts.isNotEmpty() && prefixParts.any { part -> tokens.any { part.equals(it, true) } }) return true
-    // 3. M3U group-title, CloudStream section/category, language, or channel name.
-    for (token in tokens) {
-        if (token.length <= 3) {
-            if (group.equals(token, true) || category.equals(token, true) || containsWord(group, token)) return true
-        } else {
-            if (containsWord(group, token) || containsWord(category, token) ||
-                containsWord(language, token) || containsWord(name, token)) return true
+    val prefix = REGION_PREFIX.find(name)?.groupValues?.getOrNull(1)
+    if (prefix != null) {
+        val parts = prefix.split('-', ' ')
+        for (part in parts) {
+            if (part.isBlank()) continue
+            if (part.equals(target.name, true)) return true
+            for (t in tokens) if (part.equals(t, true)) return true
         }
     }
+    // 3. M3U group-title, CloudStream section/category, language, or channel name.
+    if (matchesToken(target.name)) return true
+    for (t in tokens) if (matchesToken(t)) return true
     return false
+}
+
+private fun LiveChannel.matchesToken(token: String): Boolean {
+    if (token.isEmpty()) return false
+    return if (token.length <= 3) {
+        group.equals(token, true) || category.equals(token, true) || containsWord(group, token)
+    } else {
+        containsWord(group, token) || containsWord(category, token) ||
+            containsWord(language, token) || containsWord(name, token)
+    }
 }
 
 internal data class LiveLoad(val channels: List<LiveChannel>, val failedPlaylists: List<String>)
@@ -212,12 +240,11 @@ internal object LiveTv {
         var tvgCountry = ""
         var groupTitle = ""
         val headers = LinkedHashMap<String, String>()
-        val attribute = Regex("""([A-Za-z0-9_-]+)="([^"]*)"""")
         for (raw in text.lineSequence()) {
             val line = raw.trim()
             when {
                 line.startsWith("#EXTINF", ignoreCase = true) -> {
-                    val attrs = attribute.findAll(line).associate { it.groupValues[1].lowercase() to it.groupValues[2] }
+                    val attrs = M3U_ATTR.findAll(line).associate { it.groupValues[1].lowercase() to it.groupValues[2] }
                     logo = attrs["tvg-logo"].orEmpty()
                     tvgCountry = attrs["tvg-country"].orEmpty()
                     groupTitle = attrs["group-title"].orEmpty()
@@ -435,42 +462,51 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
         }
         searching = false
     }
-    val visible = remember(channels, found, selectedCountryName, selectedCountry, showLanguageBar, category, search, only, onlyCategories, countries, favIds, recentIds) {
-        val base = mergeDuplicateChannels((channels.matching(search) + found).distinctBy { "${it.source}|${it.url}" })
-        when (selectedCountryName) {
-            TAB_FAVORITES -> base.filter { ch ->
-                LiveTvMemory.channelId(ch) in favIds || ch.alternates.any { LiveTvMemory.channelId(it) in favIds }
-            }.sortedWith(BY_NAME)
-            TAB_RECENT -> {
-                val byId = HashMap<String, LiveChannel>()
-                for (ch in base) {
-                    byId[LiveTvMemory.channelId(ch)] = ch
-                    for (alt in ch.alternates) byId[LiveTvMemory.channelId(alt)] = ch
-                }
-                recentIds.mapNotNull { byId[it] }.distinctBy { it.key }
-            }
-            else -> base
-                .filter { channel ->
-                    when {
-                        selectedCountry != null -> channel.matchesCountry(selectedCountry) || channel.alternates.any { it.matchesCountry(selectedCountry) }
-                        countries.isNotEmpty() -> true
-                        else -> true
+    val mergedChannels by produceState(emptyList<LiveChannel>(), channels, found) {
+        value = withContext(Dispatchers.Default) {
+            mergeDuplicateChannels((channels + found).distinctBy { "${it.source}|${it.url}" })
+        }
+    }
+    val favKey: Any = if (selectedCountryName == TAB_FAVORITES) favIds else Unit
+    val recentKey: Any = if (selectedCountryName == TAB_RECENT) recentIds else Unit
+    val visible by produceState(
+        emptyList<LiveChannel>(),
+        mergedChannels, selectedCountryName, selectedCountry, showLanguageBar, category, search, only, onlyCategories, favKey, recentKey,
+    ) {
+        value = withContext(Dispatchers.Default) {
+            val base = mergedChannels.matching(search)
+            when (selectedCountryName) {
+                TAB_FAVORITES -> base.filter { ch ->
+                    LiveTvMemory.channelId(ch) in favIds || ch.alternates.any { LiveTvMemory.channelId(it) in favIds }
+                }.sortedByDisplayName()
+                TAB_RECENT -> {
+                    val byId = HashMap<String, LiveChannel>(base.size * 2)
+                    for (ch in base) {
+                        byId[LiveTvMemory.channelId(ch)] = ch
+                        for (alt in ch.alternates) byId[LiveTvMemory.channelId(alt)] = ch
                     }
+                    recentIds.mapNotNull { byId[it] }.distinctBy { it.key }
                 }
-                .filter { channel ->
-                    if (!showLanguageBar) true
-                    else category?.let { c -> channel.inCategory(c) || channel.alternates.any { it.inCategory(c) } } ?: true
-                }
-                .filter { channel ->
-                    if (!showLanguageBar) true
-                    else onlyCategories.isEmpty() || onlyCategories.any { c -> channel.inCategory(c) || channel.alternates.any { it.inCategory(c) } }
-                }
-                // Sports channels the admin ticked stay, whatever their language; non-India countries ignore Indian language filter.
-                .filter { channel ->
-                    if (!showLanguageBar) true
-                    else only.isEmpty() || channel.inCategory(SPORTS) || only.any { l -> channel.inCategory(l) || channel.alternates.any { it.inCategory(l) } }
-                }
-                .sortedWith(BY_NAME)
+                else -> base
+                    .filter { channel ->
+                        if (selectedCountry != null) channel.matchesCountry(selectedCountry) || channel.alternates.any { it.matchesCountry(selectedCountry) }
+                        else true
+                    }
+                    .filter { channel ->
+                        if (!showLanguageBar) true
+                        else category?.let { c -> channel.inCategory(c) || channel.alternates.any { it.inCategory(c) } } ?: true
+                    }
+                    .filter { channel ->
+                        if (!showLanguageBar) true
+                        else onlyCategories.isEmpty() || onlyCategories.any { c -> channel.inCategory(c) || channel.alternates.any { it.inCategory(c) } }
+                    }
+                    // Sports channels the admin ticked stay, whatever their language; non-India countries ignore Indian language filter.
+                    .filter { channel ->
+                        if (!showLanguageBar) true
+                        else only.isEmpty() || channel.inCategory(SPORTS) || only.any { l -> channel.inCategory(l) || channel.alternates.any { it.inCategory(l) } }
+                    }
+                    .sortedByDisplayName()
+            }
         }
     }
     LaunchedEffect(visible) {
