@@ -107,10 +107,24 @@ internal fun rememberContentRows(store: ProviderRepository, catalog: ProviderCat
     val repos = VinodhamAccess.catalog.repos
     val onlyProviders = VinodhamAccess.catalog.onlyProviders
     val allowedProviderSet = remember(onlyProviders) { onlyProviders.map { it.lowercase() }.toSet() }
-    val ticked = remember(installed, repos, allowedProviderSet) {
+    val isMovieArea = area == ContentArea.Movies || area == ContentArea.Series
+    // Keep Live TV plugin grants and Movie plugin grants completely independent of each other.
+    val areaGrants = remember(repos, allowedProviderSet, isMovieArea) {
+        if (allowedProviderSet.isEmpty()) emptySet()
+        else allowedProviderSet.filter { granted ->
+            repos.any { repo ->
+                repo.plugins.entries.any { (name, areas) ->
+                    name.lowercase() == granted &&
+                        if (isMovieArea) (ContentArea.Movies in areas || ContentArea.Series in areas)
+                        else (ContentArea.Live in areas || ContentArea.Sports in areas)
+                }
+            }
+        }.toSet()
+    }
+    val ticked = remember(installed, repos, areaGrants) {
         installed.associate { plugin ->
             val internal = plugin.metadata.internalName
-            val allowed = allowedProviderSet.isEmpty() || internal.lowercase() in allowedProviderSet
+            val allowed = areaGrants.isEmpty() || internal.lowercase() in areaGrants
             val areas = if (allowed) repos.flatMap { it.plugins[internal].orEmpty() }.map { if (it == ContentArea.Series) ContentArea.Movies else it }.toSet() else emptySet()
             plugin.file to areas
         }
@@ -174,16 +188,14 @@ internal fun VinodhamBrowseScreen(
     var retry by rememberSaveable { mutableIntStateOf(0) }
     val content = rememberContentRows(store, catalog, area, retry)
     var picked by rememberSaveable(area) { mutableStateOf<String?>(null) }
-    val only = VinodhamAccess.catalog.onlyLanguages
-    val languages = remember(content.rows, only) {
-        only.ifEmpty {
-            val declared = content.rows.flatMap { row -> row.titles.mapNotNull { it.provider.languageName() } }
-            (MAIN_LANGUAGES + declared.sorted()).distinctBy { it.lowercase() }
-        }
+    // Movies are controlled strictly by Movie plugin selection, never by Live TV language/category filters.
+    val languages = remember(content.rows) {
+        val declared = content.rows.flatMap { row -> row.titles.mapNotNull { it.provider.languageName() } }
+        (MAIN_LANGUAGES + declared.sorted()).distinctBy { it.lowercase() }
     }
-    val language = picked?.takeIf { only.isEmpty() || it in only }
+    val language = picked
     // Empty means no language filter.
-    val wanted = language?.let(::listOf) ?: only
+    val wanted = language?.let(::listOf) ?: emptyList()
     // Home pages only carry some titles, so a language filter asks the plugins for more.
     var searching by remember { mutableStateOf(false) }
     val found by produceState(emptyList<ProviderTitle>(), area, wanted, content.providers) {

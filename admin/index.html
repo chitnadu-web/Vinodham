@@ -345,7 +345,7 @@ const db = supabase.createClient("https://nwktssfkyqtxgqmthpwe.supabase.co", "sb
 const LANGUAGES = ["Telugu", "Hindi", "Tamil", "Kannada", "Malayalam", "English"];
 const LIVE_CATEGORIES = ["Telugu", "Hindi", "English", "Sports", "Tamil", "Malayalam", "Kannada"];
 const CATEGORIES = ["News", "Entertainment", "Sports", "Movies", "Music", "Kids", "Devotional"];
-const SECTIONS = { live: "Live TV", sports: "Sports", movies: "Movies", series: "Series" };
+const SECTIONS = { live: "Live TV", sports: "Sports", movies: "Movies" };
 const TABS = { pins: "PINs & Users", countries: "Countries", playlists: "Live Playlists", repos: "Movies & Sources", version: "App Update" };
 
 const main = document.getElementById("main");
@@ -516,26 +516,44 @@ function pinEditor(current) {
   const enabled = check("PIN enabled", current ? current.enabled : true);
   const grants = current ? data.grants.filter(grant => grant.pin === current.pin) : [];
 
-  const preview = h("div");
-  const chosen = { language: new Set(), provider: new Set() };
-  const names = { language: new Map(), provider: new Map() };
+  const previewLive = h("div");
+  const previewMovies = h("div");
   const providerDisplay = new Map(data.reportedProviders.map(p => [p.internal_name.toLowerCase(), p.display_name || p.internal_name]));
 
-  const choices = (kind, known) => {
-    const granted = grants.filter(grant => grant.kind === kind).map(grant => grant.value);
-    for (const value of [...granted, ...known]) {
-      if (!names[kind].has(value.toLowerCase())) names[kind].set(value.toLowerCase(), value);
+  // Separate Live TV plugins from Movie plugins using repo section assignments.
+  const livePluginNames = new Map();
+  const moviePluginNames = new Map();
+  for (const r of data.repos) {
+    for (const raw of (r.plugins || [])) {
+      const [pname, secs] = parsePlugin(raw);
+      const key = pname.toLowerCase();
+      if (secs.has("live") || secs.has("sports")) livePluginNames.set(key, pname);
+      if (secs.has("movies") || raw.toLowerCase().includes("series")) moviePluginNames.set(key, pname);
     }
-    for (const value of granted) chosen[kind].add(value.toLowerCase());
-    if (!names[kind].size) return h("p", { className: "muted" }, kind === "provider" ? "No providers reported or configured yet." : "Add playlists or sources first.");
-    return h("div", { className: "checks" }, [...names[kind]].map(([key, value]) => {
-      const label = kind === "provider" && providerDisplay.get(key) && providerDisplay.get(key) !== value
+  }
+  // Include any reported plugin not yet matched in Movie plugins so it's never hidden from admin.
+  for (const p of data.reportedProviders) {
+    const key = p.internal_name.toLowerCase();
+    if (!livePluginNames.has(key) && !moviePluginNames.has(key)) moviePluginNames.set(key, p.internal_name);
+  }
+
+  const grantedProviders = new Set(grants.filter(g => g.kind === "provider").map(g => g.value.toLowerCase()));
+  const chosenLive = new Set([...grantedProviders].filter(k => livePluginNames.has(k)));
+  const chosenMovies = new Set([...grantedProviders].filter(k => moviePluginNames.has(k)));
+
+  const buildPluginChecks = (nameMap, chosenSet, emptyMsg) => {
+    if (!nameMap.size) return h("p", { className: "muted" }, emptyMsg);
+    return h("div", { className: "checks" }, [...nameMap].map(([key, value]) => {
+      const label = providerDisplay.get(key) && providerDisplay.get(key) !== value
         ? `${providerDisplay.get(key)} (${value})` : value;
-      return check(label, chosen[kind].has(key), on => { on ? chosen[kind].add(key) : chosen[kind].delete(key); showContent(); }).node;
+      return check(label, chosenSet.has(key), on => {
+        on ? chosenSet.add(key) : chosenSet.delete(key);
+        showContent();
+      }).node;
     }));
   };
 
-  // Live TV categories: fixed 7 options with toggle + custom order saved via sort_order.
+  // Live TV categories (India only): toggle + custom order saved via sort_order.
   const grantedCats = grants.filter(grant => grant.kind === "category")
     .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
     .map(grant => grant.value);
@@ -548,7 +566,7 @@ function pinEditor(current) {
 
   function renderCategories() {
     const activeOrdered = catOrder.filter(c => catEnabled.has(c.toLowerCase()));
-    catSummary.textContent = activeOrdered.length ? `Order: ${activeOrdered.join(" → ")}` : "Using default order (all 7)";
+    catSummary.textContent = activeOrdered.length ? `Order: ${activeOrdered.join(" → ")}` : "All 7 categories (default order)";
     catList.replaceChildren(...catOrder.map((cat, idx) => {
       const isOn = catEnabled.has(cat.toLowerCase());
       const box = h("input", {
@@ -613,14 +631,14 @@ function pinEditor(current) {
       return h("div", { className: "order-item" + (isOn ? "" : " is-off") },
         h("label", {}, h("span", { className: "order-pos" }, `#${idx + 1}`), box, ctry),
         h("div", { className: "order-btns" },
-          meta?.has_languages ? badge("Languages", "amber") : null,
+          meta?.has_languages ? badge("Language filter", "amber") : null,
           badge(isOn ? "Shown" : "Hidden", isOn ? "ok" : ""),
           up, down));
     }));
   }
   renderCountries();
 
-  // Same rules as vin_get_catalog on the server.
+  // Separate previews for Live TV vs Movies so the admin sees clearly what each section gets.
   function showContent() {
     const allowed = (set, value) => !set.size || set.has(value.toLowerCase());
     const playlists = data.playlists.filter(p => {
@@ -628,29 +646,44 @@ function pinEditor(current) {
       const pc = (p.country || "").trim();
       if (pc && !allowed(countryEnabled, pc)) return false;
       if (pc && pc.toLowerCase() !== "india") return true;
-      return allowed(chosen.language, p.language) && (allowed(catEnabled, p.category) || allowed(catEnabled, p.language));
+      return allowed(catEnabled, p.category) || allowed(catEnabled, p.language);
     });
-    const repos = data.repos.filter(r => r.enabled);
-    preview.replaceChildren(
+    const enabledRepos = data.repos.filter(r => r.enabled);
+    const liveItems = [
       ...playlists.map(p => h("div", { className: "item" },
-        h("div", {}, h("strong", {}, "Live: " + p.name),
+        h("div", {}, h("strong", {}, "M3U: " + p.name),
           h("div", { className: "badges" }, p.country ? badge(p.country, "ok") : null, badge(p.category, "amber"), badge(p.language))),
         h("button", { type: "button", onclick: () => edit("playlists", p.id) }, "Edit"))),
-      ...repos.map(r => {
-        const visiblePlugins = r.plugins.filter(p => allowed(chosen.provider, parsePlugin(p)[0]));
+      ...enabledRepos.map(r => {
+        const activeLive = (r.plugins || []).filter(raw => {
+          const [pname, secs] = parsePlugin(raw);
+          return (secs.has("live") || secs.has("sports")) && allowed(chosenLive, pname);
+        });
+        if (!activeLive.length) return null;
         return h("div", { className: "item" },
-          h("div", {}, h("strong", {}, "Source: " + r.name),
-            h("div", { className: "muted" }, visiblePlugins.length ? visiblePlugins.map(sectionNames).join(", ") : "No plugins active for this PIN")),
+          h("div", {}, h("strong", {}, "Plugin source: " + r.name),
+            h("div", { className: "muted" }, activeLive.map(p => parsePlugin(p)[0]).join(", "))),
           h("button", { type: "button", onclick: () => edit("repos", r.id) }, "Edit"));
-      }));
-    if (!preview.children.length) preview.append(h("p", { className: "muted" }, "This PIN sees nothing."));
+      }).filter(Boolean),
+    ];
+    previewLive.replaceChildren(...(liveItems.length ? liveItems : [h("p", { className: "muted" }, "No Live TV playlists or plugins active for this PIN.")]));
+
+    const movieItems = enabledRepos.map(r => {
+      const activeMovies = (r.plugins || []).filter(raw => {
+        const [pname, secs] = parsePlugin(raw);
+        return (secs.has("movies") || raw.toLowerCase().includes("series")) && allowed(chosenMovies, pname);
+      });
+      if (!activeMovies.length) return null;
+      return h("div", { className: "item" },
+        h("div", {}, h("strong", {}, "Movie source: " + r.name),
+          h("div", { className: "muted" }, activeMovies.map(p => parsePlugin(p)[0]).join(", "))),
+        h("button", { type: "button", onclick: () => edit("repos", r.id) }, "Edit"));
+    }).filter(Boolean);
+    previewMovies.replaceChildren(...(movieItems.length ? movieItems : [h("p", { className: "muted" }, "No Movie plugins active for this PIN.")]));
   }
-  const languages = choices("language", [...LANGUAGES, ...data.playlists.map(row => row.language)]);
-  const knownProviders = [
-    ...data.reportedProviders.map(p => p.internal_name),
-    ...data.repos.flatMap(r => (r.plugins || []).map(p => parsePlugin(p)[0])),
-  ];
-  const providers = choices("provider", knownProviders);
+
+  const liveChecks = buildPluginChecks(livePluginNames, chosenLive, "No Live TV plugins configured in Movies & Sources yet.");
+  const movieChecks = buildPluginChecks(moviePluginNames, chosenMovies, "No Movie plugins configured in Movies & Sources yet.");
   showContent();
 
   const save = action(async () => {
@@ -660,11 +693,13 @@ function pinEditor(current) {
     if (current) await run(db.from("vin_pins").update(row).eq("pin", id));
     else await run(db.from("vin_pins").insert({ pin: id, ...row }));
     openPin = id;
+    const providerGrants = new Map();
+    for (const key of chosenLive) providerGrants.set(key, livePluginNames.get(key));
+    for (const key of chosenMovies) providerGrants.set(key, moviePluginNames.get(key));
     const wanted = [
-      ...[...chosen.language].map((key, idx) => ({ pin: id, kind: "language", value: names.language.get(key), sort_order: idx })),
       ...catOrder.filter(c => catEnabled.has(c.toLowerCase())).map((c, idx) => ({ pin: id, kind: "category", value: c, sort_order: idx })),
       ...countryOrder.filter(c => countryEnabled.has(c.toLowerCase())).map((c, idx) => ({ pin: id, kind: "country", value: c, sort_order: idx })),
-      ...[...chosen.provider].map((key, idx) => ({ pin: id, kind: "provider", value: names.provider.get(key), sort_order: idx })),
+      ...[...providerGrants.values()].map((name, idx) => ({ pin: id, kind: "provider", value: name, sort_order: idx })),
     ];
     // Add/update before removing, so a failure part-way never leaves the PIN with wider access than before.
     if (wanted.length) await run(db.from("vin_pin_grants").upsert(wanted, { onConflict: "pin,kind,value" }));
@@ -685,26 +720,35 @@ function pinEditor(current) {
     h("h2", {}, current ? `Editing PIN ${current.pin}` : "Create New PIN"),
     h("div", { className: "row" }, field("PIN (6 digits)", pin), field("Note / User Label", note), field("Expires (empty = never)", expires), field("Max devices", max)),
     h("div", { className: "checks" }, enabled.node),
+
     h("div", { className: "subpanel" },
-      h("div", { className: "subpanel-head" }, h("h3", {}, "Live TV Countries (Toggle & Order)"), countrySummary),
-      h("p", { className: "muted" }, "Leave all unticked to allow every enabled country. Tick specific countries and use ↑ / ↓ to set their order."),
+      h("div", { className: "subpanel-head" }, h("h3", {}, "Live TV — Countries (Toggle & Order)"), countrySummary),
+      h("p", { className: "muted" }, "Affects Live TV channels only. Leave all unticked to show every enabled country."),
       countryList),
+
     h("div", { className: "subpanel" },
-      h("div", { className: "subpanel-head" }, h("h3", {}, "India Languages / Categories (Toggle & Order)"), catSummary),
-      h("p", { className: "muted" }, "Shown in the app when India is selected. Tick and use ↑ / ↓ to arrange their exact position."),
+      h("div", { className: "subpanel-head" }, h("h3", {}, "Live TV — India Categories (Toggle & Order)"), catSummary),
+      h("p", { className: "muted" }, "Affects Live TV channels in India only (never filters Movies). Tick and use ↑ / ↓ to order."),
       catList),
+
     h("div", { className: "subpanel" },
-      h("div", { className: "subpanel-head" }, h("h3", {}, "Languages Filter (India)"),
-      ),
-      h("p", { className: "muted" }, "Tick specific Indian languages (e.g. Telugu) to filter India channels & movies. Leave all unticked to allow every language."),
-      languages),
+      h("div", { className: "subpanel-head" }, h("h3", {}, "Live TV — Allowed Channel Plugins")),
+      h("p", { className: "muted" }, "Affects Live TV only. Leave all unticked to allow all Live TV plugins."),
+      liveChecks),
+
     h("div", { className: "subpanel" },
-      h("div", { className: "subpanel-head" }, h("h3", {}, "Allowed Providers (Backend Control)")),
-      h("p", { className: "muted" }, "Nothing ticked = all providers from enabled sources. Tick specific providers to restrict this PIN."),
-      providers),
+      h("div", { className: "subpanel-head" }, h("h3", {}, "Movies — Allowed Movie Plugins")),
+      h("p", { className: "muted" }, "Affects Movies only (never touches Live TV channels). Leave all unticked to allow all Movie plugins."),
+      movieChecks),
+
     h("div", { className: "subpanel" },
-      h("div", { className: "subpanel-head" }, h("h3", {}, "Effective Content Preview")),
-      preview),
+      h("div", { className: "subpanel-head" }, h("h3", {}, "Preview — Live TV this PIN sees")),
+      previewLive),
+
+    h("div", { className: "subpanel" },
+      h("div", { className: "subpanel-head" }, h("h3", {}, "Preview — Movies this PIN sees")),
+      previewMovies),
+
     current ? h("div", { className: "subpanel" },
       h("div", { className: "subpanel-head" }, h("h3", {}, `Connected Devices (${devices.length})`)),
       devices.length ? devices.map(device => h("div", { className: "item" },
@@ -907,7 +951,7 @@ function reposTab() {
     h("div", { className: "checks" }, enabled.node),
     h("div", { className: "subpanel" },
       h("div", { className: "subpanel-head" }, h("h3", {}, "Plugin Sections"), count),
-      h("p", { className: "muted" }, "Tick where each plugin should appear (Live TV, Sports, Movies, Series). No tick = not installed."),
+      h("p", { className: "muted" }, "Tick where each plugin should appear (Live TV, Sports, Movies). No tick = not installed."),
       h("div", { className: "row" }, filter, h("button", { type: "button", onclick: () => { chosen.clear(); draw(); } }, "Untick All")),
       list),
     formButtons("repos", current),
