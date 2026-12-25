@@ -86,7 +86,6 @@ internal fun PlaybackScreen(
     onClose: (MediaItem, MediaEpisode?) -> Unit,
 ) {
     var channelDrawerOpen by remember { mutableStateOf(false) }
-    androidx.activity.compose.BackHandler(channelDrawerOpen) { channelDrawerOpen = false }
     val view = LocalView.current
     val log = remember(launch) { PlaybackDiagnostics() }
     val diagnostics = log.takeIf { settings.playbackDiagnostics }
@@ -1497,7 +1496,7 @@ internal fun PlaybackScreen(
             resumeHintDismissed = true
         }
     }
-    val chromeHeld = panelTab != null || speedDialog || volumeDialogLevel != null || failure != null ||
+    val chromeHeld = panelTab != null || channelDrawerOpen || speedDialog || volumeDialogLevel != null || failure != null ||
         switchingEpisode || endedCardVisible || scrub != null || showResumeHint || accessibleNavigation
     LaunchedEffect(controlsVisible, state.state, chromeHeld, controlsLocked, chromeInteraction) {
         if (!controlsVisible || state.state != "playing" || chromeHeld) return@LaunchedEffect
@@ -1782,8 +1781,8 @@ internal fun PlaybackScreen(
             tvNextFocus.requestFocus()
         }
     }
-    LaunchedEffect(remote, controlsVisible, panelTab, endedCardVisible, inPip, failure, finding, showResumeHint, showPauseDetails) {
-        if (!remote || showResumeHint) return@LaunchedEffect
+    LaunchedEffect(remote, controlsVisible, panelTab, channelDrawerOpen, endedCardVisible, inPip, failure, finding, showResumeHint, showPauseDetails) {
+        if (!remote || showResumeHint || channelDrawerOpen) return@LaunchedEffect
         if (panelTab == null && !inPip) {
             if (showPauseDetails) {
                 playerFocus.requestFocus()
@@ -1802,6 +1801,7 @@ internal fun PlaybackScreen(
     BackHandler(enabled = !inPip) {
         val now = SystemClock.elapsedRealtime()
         when {
+            channelDrawerOpen -> channelDrawerOpen = false
             panelTab != null -> closePanel()
             finding -> close()
             volumeDialogLevel != null -> closeVolume()
@@ -1832,6 +1832,7 @@ internal fun PlaybackScreen(
                 }
             }
             .onPreviewKeyEvent { event ->
+                if (channelDrawerOpen) return@onPreviewKeyEvent false
                 if (showPauseDetails) {
                     if (event.key.activatesPlayerControl()) {
                         if (event.type == KeyEventType.KeyUp) togglePlayback()
@@ -1907,7 +1908,7 @@ internal fun PlaybackScreen(
                     } else false
                 }
             }
-            .focusable(remote && panelTab == null),
+            .focusable(remote && panelTab == null && !channelDrawerOpen),
     ) {
         AndroidView(factory = { player.view }, modifier = Modifier.fillMaxSize().background(PlayerDebugFlags.rendererBackdrop))
         heldSwitchFrame?.let { frame ->

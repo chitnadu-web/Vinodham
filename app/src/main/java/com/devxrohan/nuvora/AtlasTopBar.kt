@@ -78,7 +78,7 @@ internal fun AtlasTopBar(
         modifier
             .fillMaxWidth()
             .statusBarsPadding()
-            .padding(horizontal = if (remote) 28.dp else 12.dp, vertical = if (remote) 14.dp else 10.dp),
+            .padding(horizontal = if (remote) 28.dp else 12.dp, vertical = if (remote) 6.dp else 10.dp),
     ) {
         val wide = maxWidth >= 680.dp || remote
         val showClock = wide || maxWidth >= 380.dp
@@ -99,7 +99,7 @@ internal fun AtlasTopBar(
                 border = BorderStroke(1.dp, VinodhamColors.Border),
             ) {
                 Row(
-                    Modifier.padding(horizontal = if (wide) 10.dp else 6.dp, vertical = 4.dp),
+                    Modifier.padding(horizontal = if (wide) 10.dp else 6.dp, vertical = if (remote) 2.dp else 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(if (wide) 8.dp else 4.dp),
                 ) {
@@ -112,7 +112,7 @@ internal fun AtlasTopBar(
                             painter = painterResource(R.drawable.vinodham_logo),
                             contentDescription = "Vinodham",
                             contentScale = ContentScale.Fit,
-                            modifier = Modifier.size(if (wide) 30.dp else 26.dp),
+                            modifier = Modifier.size(if (remote) 24.dp else if (wide) 30.dp else 26.dp),
                         )
                         if (wide) {
                             Text(

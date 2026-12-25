@@ -918,6 +918,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
         }
     }
     var playbackInstance by remember { mutableIntStateOf(0) }
+    var liveFocusReturnTick by remember { mutableIntStateOf(0) }
     val currentVideo = playing
     val playerOpening = currentVideo != null || pendingPlayback?.chooseSource == false || checkingResume != null
     SideEffect { setPlaybackActive(playerOpening) }
@@ -1073,6 +1074,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                     }
                     playbackReturnItem = null
                     playbackReturnToDetail = null
+                    if (page == Destination.LiveTv) liveFocusReturnTick++
                     playing = null
                 }
             }
@@ -1282,7 +1284,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                                 }
                                 Destination.Launcher -> VinodhamLauncher(openLive = { page = Destination.LiveTv }, openMovies = { page = Destination.Home }, openSettings = { page = Destination.Settings })
                                 Destination.LiveTv -> routeState.SaveableStateProvider(page.name) {
-                                    LiveTvScreen(providers, providerCatalog, ::playChannel)
+                                    LiveTvScreen(providers, providerCatalog, liveFocusReturnTick, ::playChannel)
                                 }
                                 Destination.Downloads -> routeState.SaveableStateProvider(page.name) {
                                     DownloadsPanel(downloads, catalog) { item, stream -> launchPlayback(PlaybackLaunch(item, stream, skipFindingScreen = true)) }

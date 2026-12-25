@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -400,8 +401,14 @@ private const val TAB_FAVORITES = "★ Favorites"
 private const val TAB_RECENT = "Recent"
 
 @Composable
-internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, onPlay: (LiveChannel) -> Unit) {
+internal fun LiveTvScreen(
+    store: ProviderRepository,
+    catalog: ProviderCatalog,
+    focusReturnTick: Int = 0,
+    onPlay: (LiveChannel) -> Unit,
+) {
     val context = LocalContext.current
+    val remote = usesTelevisionLayout()
     LaunchedEffect(Unit) { LiveTvMemory.init(context) }
     val favIds = LiveTvMemory.favoriteIds
     val recentIds = LiveTvMemory.recentIds
@@ -414,6 +421,9 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
     var selectedCountryName by rememberSaveable { mutableStateOf<String?>(null) }
     var category by rememberSaveable { mutableStateOf<String?>(null) }
     var search by rememberSaveable { mutableStateOf("") }
+    var lastPlayedKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var handledFocusTick by rememberSaveable { mutableIntStateOf(0) }
+    val returnFocusRequester = remember { FocusRequester() }
     val searchFocus = remember { FocusRequester() }
     val focus = LocalFocusManager.current
     LaunchedEffect(playlists) { load = LiveTv.load(playlists) }
@@ -610,14 +620,27 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
         }
     }
 
+    val returnChannelKey = LiveTvMemory.currentChannel?.key ?: lastPlayedKey
+    LaunchedEffect(focusReturnTick, visibleRef) {
+        if (!remote || focusReturnTick <= handledFocusTick) return@LaunchedEffect
+        val key = returnChannelKey ?: return@LaunchedEffect
+        val idx = visible.indexOfFirst { it.key == key }
+        if (idx < 0) return@LaunchedEffect
+        handledFocusTick = focusReturnTick
+        runCatching { grid.scrollToItem(idx) }
+        withFrameNanos { }
+        withFrameNanos { }
+        runCatching { returnFocusRequester.requestFocus() }
+    }
+
     Column(
         Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(horizontal = if (remote) 24.dp else 16.dp),
+        verticalArrangement = Arrangement.spacedBy(if (remote) 6.dp else 10.dp),
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(top = 4.dp),
+            Modifier.fillMaxWidth().padding(top = if (remote) 0.dp else 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -628,7 +651,7 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
                 ) {
                     Text(
                         "Live TV",
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = if (remote) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Medium,
                         color = VinodhamColors.TextPrimary,
                     )
@@ -731,19 +754,23 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
             }
         } else {
             LazyVerticalGrid(
-                GridCells.Adaptive(if (usesTelevisionLayout()) 216.dp else 164.dp),
+                GridCells.Adaptive(if (remote) 216.dp else 164.dp),
                 Modifier.fillMaxSize(),
                 state = grid,
-                contentPadding = PaddingValues(top = 6.dp, bottom = if (usesTelevisionLayout()) 24.dp else 96.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(top = if (remote) 2.dp else 6.dp, bottom = if (remote) 20.dp else 96.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (remote) 10.dp else 12.dp),
+                verticalArrangement = Arrangement.spacedBy(if (remote) 8.dp else 12.dp),
             ) {
                 items(visible, key = { it.key }) { channel ->
                     ChannelCard(
                         channel = channel,
+                        modifier = if (remote && channel.key == returnChannelKey) Modifier.focusRequester(returnFocusRequester) else Modifier,
                         favorite = LiveTvMemory.channelId(channel) in favIds,
                         onToggleFavorite = { LiveTvMemory.toggleFavorite(context, channel) },
-                        onClick = { onPlay(channel) },
+                        onClick = {
+                            lastPlayedKey = channel.key
+                            onPlay(channel)
+                        },
                     )
                 }
             }
@@ -785,6 +812,7 @@ internal fun FilterRow(
 
 @Composable
 private fun VinodhamFilterPill(text: String, selected: Boolean, onClick: () -> Unit) {
+    val remote = usesTelevisionLayout()
     val shape = RoundedCornerShape(50)
     Surface(
         onClick = onClick,
@@ -799,9 +827,12 @@ private fun VinodhamFilterPill(text: String, selected: Boolean, onClick: () -> U
     ) {
         Text(
             text,
-            style = MaterialTheme.typography.labelLarge,
+            style = if (remote) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+            modifier = Modifier.padding(
+                horizontal = if (remote) 11.dp else 14.dp,
+                vertical = if (remote) 4.dp else 7.dp,
+            ),
         )
     }
 }
@@ -835,13 +866,13 @@ internal fun ChannelCard(
             .onFocusChanged { focused = it.isFocused },
     ) {
         Row(
-            Modifier.padding(12.dp),
+            Modifier.padding(if (remote) 8.dp else 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Box(
                 Modifier
-                    .size(50.dp)
+                    .size(if (remote) 42.dp else 50.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(VinodhamColors.SurfaceElevated)
                     .border(1.dp, VinodhamColors.Border, RoundedCornerShape(10.dp)),

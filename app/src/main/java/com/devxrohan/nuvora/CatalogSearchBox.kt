@@ -125,7 +125,7 @@ internal fun CatalogSearchBox(
         }
     }
 
-    Surface(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+    Surface(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = if (remote) 2.dp else 8.dp),
         shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
         Column {
             val buttons: @Composable () -> Unit = {
