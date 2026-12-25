@@ -606,18 +606,51 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
     )
     fun playChannel(channel: LiveChannel) {
         LiveTvMemory.recordPlayed(startupContext, channel)
-        val cloudTitle = channel.title
-        if (cloudTitle != null) {
-            val item = cloudTitle.watchlistItem().copy(
-                kind = MediaKind.livestream,
-                posterUrl = channel.logo.ifBlank { cloudTitle.poster.orEmpty() },
+        val all = listOf(channel) + channel.alternates
+        val directStreams = all.filter { it.title == null }.mapIndexed { idx, ch ->
+            val label = ch.source.ifBlank { "Server ${idx + 1}" }
+            StreamResult(ch.url, "Server ${idx + 1} · $label", ch.name, headers = ch.headers)
+        }
+        val cloudTitles = all.mapNotNull { it.title }
+        if (directStreams.isNotEmpty()) {
+            val item = MediaItem(
+                channel.name, channel.url, channel.logo,
+                kind = MediaKind.livestream, provider = channel.source, headers = channel.headers,
             )
-            quickPlayFrom(item, returnToDetail = null) {
-                playProviderTitle(cloudTitle, null)?.copy(skipFindingScreen = true)
+            val extraSources: (suspend () -> List<StreamResult>)? = if (cloudTitles.isEmpty()) null else {
+                {
+                    cloudTitles.flatMap { ct ->
+                        runCatching { playProviderTitle(ct, null)?.candidates.orEmpty() }.getOrDefault(emptyList())
+                    }
+                }
             }
+            launchPlayback(
+                PlaybackLaunch(
+                    item = item,
+                    stream = directStreams.first(),
+                    candidates = directStreams,
+                    skipFindingScreen = true,
+                    additionalSources = extraSources,
+                    autoLoadAdditionalSources = cloudTitles.isNotEmpty(),
+                ),
+            )
         } else {
-            val item = MediaItem(channel.name, channel.url, channel.logo, kind = MediaKind.livestream, provider = channel.source, headers = channel.headers)
-            launchPlayback(PlaybackLaunch(item, StreamResult(channel.url, "Server", "Server", headers = channel.headers), skipFindingScreen = true))
+            val primary = cloudTitles.first()
+            val item = primary.watchlistItem().copy(
+                title = channel.name,
+                kind = MediaKind.livestream,
+                posterUrl = channel.logo.ifBlank { primary.poster.orEmpty() },
+            )
+            val extras = cloudTitles.drop(1)
+            quickPlayFrom(item, returnToDetail = null) {
+                val base = playProviderTitle(primary, null)?.copy(skipFindingScreen = true) ?: return@quickPlayFrom null
+                if (extras.isEmpty()) base else {
+                    val more = extras.flatMap { ct ->
+                        runCatching { playProviderTitle(ct, null)?.candidates.orEmpty() }.getOrDefault(emptyList())
+                    }
+                    base.copy(candidates = (base.candidates + more).distinctBy { it.url })
+                }
+            }
         }
     }
     fun switchChannel(channel: LiveChannel) {
