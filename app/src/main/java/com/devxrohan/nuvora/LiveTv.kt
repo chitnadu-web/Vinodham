@@ -174,7 +174,7 @@ private fun List<LiveChannel>.sortedByDisplayName(): List<LiveChannel> =
         .map { it.first }
 
 private fun LiveChannel.inCategory(selected: String): Boolean =
-    if (selected == SPORTS) sports || category.contains("sport", true)
+    if (selected == SPORTS) sports || category.contains("sport", true) || group.contains("sport", true)
     else language.equals(selected, true) || name.contains(selected, true) || category.contains(selected, true)
 
 internal fun LiveChannel.matchesCountry(target: VinodhamAccess.Country): Boolean {
@@ -358,6 +358,7 @@ internal object LiveTv {
 
 private const val TAB_FAVORITES = "★ Favorites"
 private const val TAB_RECENT = "Recent"
+private const val TAB_SPORTS = "Sports"
 
 @Composable
 internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, onPlay: (LiveChannel) -> Unit) {
@@ -371,7 +372,6 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
     val countries = VinodhamAccess.catalog.countries
     val installed by store.installed.collectAsState()
     var load by remember { mutableStateOf(LiveTv.cachedLoad(playlists)) }
-    var countryPicked by rememberSaveable { mutableStateOf(false) }
     var selectedCountryName by rememberSaveable { mutableStateOf<String?>(null) }
     var category by rememberSaveable { mutableStateOf<String?>(null) }
     var search by rememberSaveable { mutableStateOf("") }
@@ -379,16 +379,14 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
     val focus = LocalFocusManager.current
     LaunchedEffect(playlists) { load = LiveTv.load(playlists) }
 
-    val countryNames = remember(countries) { countries.map { it.name } }
-    val topTabs = remember(countryNames) { listOf(TAB_FAVORITES, TAB_RECENT) + countryNames }
-    val isSpecialTab = selectedCountryName == TAB_FAVORITES || selectedCountryName == TAB_RECENT
+    val countryNames = remember(countries) { countries.map { it.name }.filterNot { it.equals(TAB_SPORTS, true) } }
+    val topTabs = remember(countryNames) { listOf(TAB_FAVORITES, TAB_RECENT, TAB_SPORTS) + countryNames }
+    val isSpecialTab = selectedCountryName == TAB_FAVORITES || selectedCountryName == TAB_RECENT || selectedCountryName == TAB_SPORTS
     LaunchedEffect(countryNames) {
         if (!isSpecialTab) {
             if (countryNames.isEmpty()) {
-                selectedCountryName = null
-            } else if (!countryPicked && selectedCountryName == null) {
-                selectedCountryName = countryNames.first()
-            } else if (selectedCountryName != null && selectedCountryName !in countryNames) {
+                selectedCountryName = TAB_SPORTS
+            } else if (selectedCountryName == null || selectedCountryName !in countryNames) {
                 selectedCountryName = countryNames.first()
             }
         }
@@ -487,6 +485,9 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
                     }
                     recentIds.mapNotNull { byId[it] }.distinctBy { it.key }
                 }
+                TAB_SPORTS -> base.filter { ch ->
+                    ch.inCategory(SPORTS) || ch.alternates.any { it.inCategory(SPORTS) }
+                }.sortedByDisplayName()
                 else -> base
                     .filter { channel ->
                         if (selectedCountry != null) channel.matchesCountry(selectedCountry) || channel.alternates.any { it.matchesCountry(selectedCountry) }
@@ -500,10 +501,12 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
                         if (!showLanguageBar) true
                         else onlyCategories.isEmpty() || onlyCategories.any { c -> channel.inCategory(c) || channel.alternates.any { it.inCategory(c) } }
                     }
-                    // Sports channels the admin ticked stay, whatever their language; non-India countries ignore Indian language filter.
+                    // Sports channels stay irrespective of language; non-India countries ignore Indian language filter.
                     .filter { channel ->
                         if (!showLanguageBar) true
-                        else only.isEmpty() || channel.inCategory(SPORTS) || only.any { l -> channel.inCategory(l) || channel.alternates.any { it.inCategory(l) } }
+                        else only.isEmpty() ||
+                            channel.inCategory(SPORTS) || channel.alternates.any { it.inCategory(SPORTS) } ||
+                            only.any { l -> channel.inCategory(l) || channel.alternates.any { it.inCategory(l) } }
                     }
                     .sortedByDisplayName()
             }
@@ -564,9 +567,8 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
                 )
             }
         }
-        FilterRow("Browse", topTabs, selectedCountryName) {
-            countryPicked = true
-            selectedCountryName = it
+        FilterRow("Browse", topTabs, selectedCountryName, showAll = false) {
+            if (it != null) selectedCountryName = it
         }
         if (showLanguageBar) {
             FilterRow("Category", categories, category) { category = it }
@@ -630,7 +632,7 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
                                 channels.isEmpty() && failed.isNotEmpty() -> "Could not load the channels. Check your connection and try again."
                                 channels.isEmpty() -> "No live channels are available for your PIN yet."
                                 search.isNotBlank() -> "No channels match \"${search.trim()}\"."
-                                category == SPORTS -> "No sports channels yet."
+                                selectedCountryName == TAB_SPORTS || category == SPORTS -> "No sports channels yet."
                                 else -> "No channels match this filter."
                             },
                             color = VinodhamColors.TextMuted,
@@ -663,7 +665,13 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
 }
 
 @Composable
-internal fun FilterRow(label: String, options: List<String>, selected: String?, onSelect: (String?) -> Unit) {
+internal fun FilterRow(
+    label: String,
+    options: List<String>,
+    selected: String?,
+    showAll: Boolean = true,
+    onSelect: (String?) -> Unit,
+) {
     LazyRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -677,8 +685,10 @@ internal fun FilterRow(label: String, options: List<String>, selected: String?, 
                 modifier = Modifier.padding(end = 4.dp),
             )
         }
-        item {
-            VinodhamFilterPill("All", selected == null) { onSelect(null) }
+        if (showAll) {
+            item {
+                VinodhamFilterPill("All", selected == null) { onSelect(null) }
+            }
         }
         items(options) { option ->
             VinodhamFilterPill(option, selected == option) { onSelect(option) }
