@@ -489,7 +489,8 @@ function pinsTab() {
       h("div", {},
         h("div", { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" },
           h("strong", { style: "font-size:16px;letter-spacing:1px" }, pin.pin),
-          pin.note ? h("span", { style: "color:var(--text)" }, pin.note) : null,
+          pin.user_name ? h("strong", { style: "color:var(--accent)" }, pin.user_name) : null,
+          pin.note ? h("span", { className: "muted" }, pin.note) : null,
           badge(statusLabel, statusTone),
           badge(`${devices}/${pin.max_devices} devices`),
         ),
@@ -517,7 +518,8 @@ function pinsTab() {
 function pinEditor(current) {
   const pin = h("input", { value: current ? current.pin : newPinNumber(), required: true, readOnly: !!current });
   if (!current) { pin.maxLength = 6; pin.pattern = "[0-9]{6}"; }
-  const note = h("input", { value: current?.note || "", placeholder: "e.g. Living Room TV, Family" });
+  const userName = h("input", { value: current?.user_name || "", placeholder: "e.g. Rohan, Mom (shown in app)" });
+  const note = h("input", { value: current?.note || "", placeholder: "Private admin note (optional)" });
   const local = value => value ? new Date(new Date(value).getTime() - new Date(value).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "";
   const expires = h("input", { type: "datetime-local", value: local(current?.expires_at) });
   const max = h("input", { type: "number", min: 1, value: current?.max_devices || 1, required: true });
@@ -691,7 +693,7 @@ function pinEditor(current) {
 
   const save = action(async () => {
     const id = pin.value.trim();
-    const row = { note: note.value.trim(), enabled: enabled.box.checked, max_devices: Number(max.value),
+    const row = { user_name: userName.value.trim(), note: note.value.trim(), enabled: enabled.box.checked, max_devices: Number(max.value),
       expires_at: expires.value ? new Date(expires.value).toISOString() : null };
     if (current) await run(db.from("vin_pins").update(row).eq("pin", id));
     else await run(db.from("vin_pins").insert({ pin: id, ...row }));
@@ -720,8 +722,9 @@ function pinEditor(current) {
   });
 
   return h("form", { className: "card", onsubmit: save },
-    h("h2", {}, current ? `Editing PIN ${current.pin}` : "Create New PIN"),
-    h("div", { className: "row" }, field("PIN (6 digits)", pin), field("Note / User Label", note), field("Expires (empty = never)", expires), field("Max devices", max)),
+    h("h2", {}, current ? `Editing PIN ${current.pin}${current.user_name ? ` — ${current.user_name}` : ""}` : "Create New PIN"),
+    h("div", { className: "row" }, field("PIN (6 digits)", pin), field("User Name (shown in app)", userName), field("Private Note", note)),
+    h("div", { className: "row" }, field("Expires (empty = never)", expires), field("Max devices", max)),
     h("div", { className: "checks" }, enabled.node),
 
     h("div", { className: "subpanel" },
@@ -1055,6 +1058,8 @@ async function start() {
     if (probe004.error) throw new Error(`${probe004.error.message}. Run supabase/migrations/004_vinodham_live_categories_order.sql in the Supabase SQL editor, then reload this page.`);
     const probe006 = await db.from("vin_countries").select("id").limit(1);
     if (probe006.error) throw new Error(`${probe006.error.message}. Run supabase/migrations/006_vinodham_countries.sql in the Supabase SQL editor, then reload this page.`);
+    const probe007 = await db.from("vin_pins").select("user_name").limit(1);
+    if (probe007.error) throw new Error(`${probe007.error.message}. Run supabase/migrations/007_vinodham_pin_name.sql in the Supabase SQL editor, then reload this page.`);
     await reload();
     render();
   } catch (error) {

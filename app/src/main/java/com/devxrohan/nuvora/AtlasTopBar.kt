@@ -168,6 +168,8 @@ internal fun AtlasTopBar(
             )
 
             Box {
+                val userName = VinodhamAccess.catalog.userName
+                val avatarInitial = userName.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "V"
                 val avatarShape = CircleShape
                 Surface(
                     onClick = { profileOpen = true },
@@ -187,7 +189,7 @@ internal fun AtlasTopBar(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            "V",
+                            avatarInitial,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White,
@@ -199,6 +201,20 @@ internal fun AtlasTopBar(
                     onDismissRequest = { profileOpen = false },
                     containerColor = VinodhamColors.SurfaceElevated,
                 ) {
+                    if (userName.isNotBlank()) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    userName,
+                                    color = VinodhamColors.TextPrimary,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            },
+                            enabled = false,
+                            onClick = {},
+                        )
+                    }
                     if (savedPin != null) {
                         DropdownMenuItem(
                             text = {

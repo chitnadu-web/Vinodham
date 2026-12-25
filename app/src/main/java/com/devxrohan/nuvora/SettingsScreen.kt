@@ -105,8 +105,6 @@ internal fun SettingsScreen(
                     SettingsGroup(appStringResource(R.string.nuvora_general)) {
                         SettingsSwitchRow(appStringResource(R.string.nuvora_recordwatchhistory), settings.recordHistory, repository::setRecordHistory)
                         HorizontalDivider()
-                        SettingsTile(appStringResource(R.string.ui_app_layout), appStringResource(settings.browseLayout.labelResource)) { sheet = "browseLayout" }
-                        HorizontalDivider()
                         SettingsTile(appStringResource(R.string.nuvora_titleposition),
                             appStringResource(settings.titlePosition.label)) { sheet = "titlePosition" }
                         HorizontalDivider()
@@ -188,14 +186,9 @@ internal fun SettingsScreen(
                         ListItem(headlineContent = { Text(appStringResource(R.string.app_text_double_tap_to_seek)) },
                             trailingContent = { Switch(settings.doubleTap, repository::setDoubleTap) })
                         HorizontalDivider()
-                        ListItem(headlineContent = { Text(appStringResource(R.string.ui_swipe_to_seek_settings)) },
-                            trailingContent = { Switch(settings.swipeSeek, repository::setSwipeSeek) })
+                        SettingsTile(appStringResource(R.string.app_text_seek_duration), appStringResource(R.string.ui_seconds_count, settings.seekSeconds)) { sheet = "seekDuration" }
                         HorizontalDivider()
                     }
-                    SettingsTile(appStringResource(R.string.app_text_seek_duration), appStringResource(R.string.ui_seconds_count, settings.seekSeconds)) { sheet = "seekDuration" }
-                    HorizontalDivider()
-                    SettingsTile(appStringResource(R.string.app_text_network_buffer), settings.bufferOverrideMb?.let { "$it MB" } ?: "Auto") { sheet = "networkBuffer" }
-                    HorizontalDivider()
                     SettingsTile(appStringResource(R.string.app_text_default_resize_mode), settings.resizeMode.displayLabel()) { sheet = "resizeMode" }
                     HorizontalDivider()
                     SettingsTile(appStringResource(R.string.app_text_audio_language),
@@ -209,13 +202,6 @@ internal fun SettingsScreen(
                     HorizontalDivider()
                     SettingsTile(appStringResource(R.string.app_text_maximum_volume), if (settings.maxVolumePercent == 100) "100% (no boost)"
                         else "${settings.maxVolumePercent}%") { sheet = "maxVolume" }
-                    HorizontalDivider()
-                    SettingsTile(appStringResource(R.string.ui_watch_quality_pref), settings.wifiQuality.label) { sheet = "wifiQuality" }
-                    HorizontalDivider()
-                    SettingsTile(appStringResource(R.string.ui_watch_quality_pref_data), settings.mobileQuality.label) { sheet = "mobileQuality" }
-                    HorizontalDivider()
-                    SettingsTile(appStringResource(R.string.app_text_quality_filter_mode), settings.qualityFilter.displayLabel()) { sheet = "qualityFilter" }
-                    HorizontalDivider()
                     HorizontalDivider()
                     SettingsTile(appStringResource(R.string.ui_player_subtitles_settings), appStringResource(R.string.app_text_text_background_and_encoding)) { sheet = "subtitleAppearance" }
                 }
@@ -248,6 +234,12 @@ internal fun SettingsScreen(
             }
             if (page == SettingsPage.General) item {
                 SettingsGroup(appStringResource(R.string.nuvora_about)) {
+                    val registeredName = VinodhamAccess.catalog.userName
+                    if (registeredName.isNotBlank()) {
+                        ListItem(headlineContent = { Text("Registered to") },
+                            supportingContent = { Text(registeredName) })
+                        HorizontalDivider()
+                    }
                     SettingsTile("Check for updates", "Compare with the latest published version") { sheet = "appUpdate" }
                     HorizontalDivider()
                     val version = remember(context) {

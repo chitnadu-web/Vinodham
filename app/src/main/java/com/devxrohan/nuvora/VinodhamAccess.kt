@@ -37,6 +37,7 @@ internal object VinodhamAccess {
         val onlyCategories: List<String> = emptyList(),
         val onlyProviders: List<String> = emptyList(),
         val countries: List<Country> = emptyList(),
+        val userName: String = "",
     ) {
         /** Only languages that actually have content for this PIN. */
         val languages: List<String> get() = (playlists.map { it.language } + repos.map { it.language }).distinct().sorted()
@@ -115,6 +116,7 @@ internal object VinodhamAccess {
                 val kws = it.optString("keywords").split(',').map { k -> k.trim() }.filter { k -> k.isNotEmpty() }
                 Country(name, kws, it.optBoolean("has_languages", name.equals("India", ignoreCase = true)))
             }.filter { it.name.isNotBlank() },
+            userName = json.optString("user_name").trim(),
         )
     }
 
