@@ -65,7 +65,7 @@ internal data class LiveChannel(
     val headers: Map<String, String>,
     /** Set for CloudStream channels, whose stream address is only resolved when played. */
     val title: ProviderTitle? = null,
-    /** From a plugin the admin ticked for Sports. */
+    /** From a dedicated Sports plugin or Sports-category M3U playlist (shown in Browse → Sports). */
     val sports: Boolean = false,
     /** Explicit country from Supabase playlist/repo tag or M3U tvg-country. */
     val country: String = "",
@@ -73,6 +73,8 @@ internal data class LiveChannel(
     val group: String = "",
     /** Duplicate streams merged into this channel so the user can switch servers from the player Source button. */
     val alternates: List<LiveChannel> = emptyList(),
+    /** True for Sports-only plugins (e.g. Cricify) or global Sports M3Us without a country, so they stay out of India/Countries. */
+    val sportsOnlySource: Boolean = false,
 ) {
     val key get() = "$category|$source|$url"
 }
@@ -89,9 +91,17 @@ private class ChannelListRef(val items: List<LiveChannel>) {
 internal fun ProviderRef.languageName(): String? = language?.takeIf { it.isNotBlank() }
     ?.let { java.util.Locale.forLanguageTag(it).getDisplayLanguage(java.util.Locale.ENGLISH).ifBlank { it } }
 
-private fun cloudChannel(category: String, title: ProviderTitle, sports: Boolean, defaultCountry: String = "") = LiveChannel(
+private fun cloudChannel(
+    category: String,
+    title: ProviderTitle,
+    sports: Boolean,
+    defaultCountry: String = "",
+    sportsOnlySource: Boolean = false,
+) = LiveChannel(
     title.name.ifBlank { "Live channel" }, title.poster.orEmpty(), category, title.provider.languageName() ?: "Other",
-    title.provider.key, title.url, title.posterHeaders, title, sports, defaultCountry, category)
+    title.provider.key, title.url, title.posterHeaders, title, sports, defaultCountry, category,
+    sportsOnlySource = sportsOnlySource,
+)
 
 private const val SPORTS = "Sports"
 // Always offered: most of their channels only turn up when the plugins are searched.
@@ -274,10 +284,13 @@ internal object LiveTv {
                 name != null -> {
                     if (line.startsWith("http://", true) || line.startsWith("https://", true) ||
                         line.startsWith("rtmp", true) || line.startsWith("rtsp", true)) {
+                        val isSportsPlaylist = playlist.category.equals(SPORTS, ignoreCase = true)
                         channels += LiveChannel(
                             name, logo, playlist.category, playlist.language, playlist.name, line, headers.toMap(),
+                            sports = isSportsPlaylist,
                             country = playlist.country.ifBlank { tvgCountry },
                             group = groupTitle,
+                            sportsOnlySource = isSportsPlaylist && playlist.country.isBlank(),
                         )
                     }
                     name = null
@@ -439,10 +452,21 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
     val sports = rememberContentRows(store, catalog, ContentArea.Sports)
     val cloudRef by produceState(ChannelListRef.EMPTY, cloud.rows, sports.rows, pluginCountry) {
         value = withContext(Dispatchers.Default) {
-            // Sports first, so a channel in both keeps its sports mark.
-            val built = (sports.rows.flatMap { row -> row.titles.map { cloudChannel(row.name, it, true, pluginCountry[it.provider.file].orEmpty()) } } +
-                cloud.rows.flatMap { row -> row.titles.map { cloudChannel(row.name, it, false, pluginCountry[it.provider.file].orEmpty()) } })
-                .distinctBy { "${it.source}|${it.url}" }
+            val liveProviderKeys = cloud.providers.map { it.key }.toHashSet()
+            // Sports first, so a channel in both keeps its sports mark; Sports-only plugins stay out of India/Countries.
+            val built = (sports.rows.flatMap { row ->
+                row.titles.map {
+                    cloudChannel(
+                        row.name, it, sports = true,
+                        defaultCountry = pluginCountry[it.provider.file].orEmpty(),
+                        sportsOnlySource = it.provider.key !in liveProviderKeys,
+                    )
+                }
+            } + cloud.rows.flatMap { row ->
+                row.titles.map {
+                    cloudChannel(row.name, it, sports = false, defaultCountry = pluginCountry[it.provider.file].orEmpty())
+                }
+            }).distinctBy { "${it.source}|${it.url}" }
             ChannelListRef(built)
         }
     }
@@ -458,9 +482,10 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
         if (category != null && category !in categories) category = null
     }
     // A plugin's home page only carries some of its channels, so a search, country, or language asks the plugins as well.
-    val providers = remember(cloud.providers, sports.providers) { (cloud.providers + sports.providers).distinctBy { it.key } }
+    val allProviders = remember(cloud.providers, sports.providers) { (cloud.providers + sports.providers).distinctBy { it.key } }
+    val liveProviders = cloud.providers
     var searching by remember { mutableStateOf(false) }
-    val foundRef by produceState(ChannelListRef.EMPTY, search, category, selectedCountry, showLanguageBar, isLocalTab, isSportsBrowse, providers, only, categories) {
+    val foundRef by produceState(ChannelListRef.EMPTY, search, category, selectedCountry, showLanguageBar, isLocalTab, isSportsBrowse, allProviders, liveProviders, only, categories) {
         value = ChannelListRef.EMPTY
         val typed = search.trim().takeIf { it.length >= 2 }
         val terms = when {
@@ -471,16 +496,28 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
             showLanguageBar -> category?.let(::listOf) ?: only.ifEmpty { categories.filter { it != SPORTS } }
             else -> emptyList()
         }
-        searching = terms.isNotEmpty() && providers.isNotEmpty()
+        val activeProviders = when {
+            typed != null && isSportsBrowse -> sports.providers
+            typed != null -> allProviders
+            else -> liveProviders
+        }
+        searching = terms.isNotEmpty() && activeProviders.isNotEmpty()
         if (!searching) return@produceState
         delay(600)
+        val liveKeys = liveProviders.map { it.key }.toHashSet()
         val collected = ArrayList<LiveChannel>()
         for (term in terms) {
             val batch = ArrayList<LiveChannel>()
-            catalog.searchAll(providers, term) { _, section ->
+            catalog.searchAll(activeProviders, term) { _, section ->
                 val mapped = section.titles.filter { cloud.belongs(it) || sports.belongs(it) }.map {
                     val defaultCountry = pluginCountry[it.provider.file].orEmpty()
-                    val channel = cloudChannel(if (typed == null) term else "Search results", it, sports.belongs(it), defaultCountry)
+                    val isSportsPlugin = sports.belongs(it)
+                    val channel = cloudChannel(
+                        if (typed == null) term else "Search results", it,
+                        sports = isSportsPlugin,
+                        defaultCountry = defaultCountry,
+                        sportsOnlySource = isSportsPlugin && it.provider.key !in liveKeys,
+                    )
                     when {
                         typed != null -> channel
                         selectedCountry != null && !selectedCountry.hasLanguages -> channel.copy(country = channel.country.ifBlank { selectedCountry.name })
@@ -496,13 +533,18 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
         }
         searching = false
     }
-    val mergedRef by produceState(ChannelListRef.EMPTY, dataRef, cloudRef, foundRef) {
+    val mergedRef by produceState(ChannelListRef.EMPTY, dataRef, cloudRef, foundRef, isLocalTab, isSportsBrowse) {
         value = withContext(Dispatchers.Default) {
             val all = ArrayList<LiveChannel>(dataRef.items.size + cloudRef.items.size + foundRef.items.size)
             all.addAll(dataRef.items)
             all.addAll(cloudRef.items)
             all.addAll(foundRef.items)
-            ChannelListRef(mergeDuplicateChannels(all.distinctBy { "${it.source}|${it.url}" }))
+            val scoped = when {
+                isSportsBrowse -> all.filter { it.sports }
+                !isLocalTab -> all.filter { !it.sportsOnlySource }
+                else -> all
+            }
+            ChannelListRef(mergeDuplicateChannels(scoped.distinctBy { "${it.source}|${it.url}" }))
         }
     }
     val favKey: Any = if (selectedCountryName == TAB_FAVORITES) favIds else Unit
@@ -525,9 +567,7 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
                     }
                     recentIds.mapNotNull { byId[it] }.distinctBy { it.key }
                 }
-                isSportsBrowse -> base.filter { ch ->
-                    ch.inCategory(SPORTS) || ch.alternates.any { it.inCategory(SPORTS) }
-                }.sortedByDisplayName()
+                isSportsBrowse -> base.sortedByDisplayName()
                 else -> base
                     .filter { channel ->
                         if (selectedCountry != null) channel.matchesCountry(selectedCountry) || channel.alternates.any { it.matchesCountry(selectedCountry) }

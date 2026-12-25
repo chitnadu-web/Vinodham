@@ -916,12 +916,13 @@ function reposTab() {
   const chosen = new Map((current?.plugins || []).map(parsePlugin));
   const count = h("span", { className: "badge amber" });
   const showCount = () => {
-    let liveN = 0, movieN = 0;
+    let liveN = 0, sportsN = 0, movieN = 0;
     for (const secs of chosen.values()) {
-      if (secs.has("live") || secs.has("sports")) liveN++;
+      if (secs.has("live")) liveN++;
+      if (secs.has("sports")) sportsN++;
       if (secs.has("movies")) movieN++;
     }
-    count.textContent = `${movieN} Movies · ${liveN} Live TV`;
+    count.textContent = `${movieN} Movies · ${liveN} Live TV · ${sportsN} Sports`;
   };
   const filter = h("input", { placeholder: "Filter by name, type or language…" });
   const list = h("div", { className: "scroll" });
@@ -956,13 +957,13 @@ function reposTab() {
       plugins: [...chosen].map(([plugin, sections]) => `${plugin}|${Object.keys(SECTIONS).filter(key => sections.has(key)).join(",")}`) }, "repos"));
   const form = h("form", { className: "card", onsubmit: submit },
     h("h2", {}, current ? "Edit Repository" : "Add CloudStream Repository"),
-    h("p", { className: "muted" }, "Step 1: Paste the repo URL, click Load Plugins, and tick Movies (or Live TV / Sports) on the plugins you want available. Step 2: Open PINs & Users to choose which Movie or Live TV plugins each PIN can see."),
+    h("p", { className: "muted" }, "Step 1: Paste the repo URL, click Load Plugins, and tick Movies, Live TV, or Sports (Sports plugins go to Browse → Sports; Live TV plugins go to India / Countries). Step 2: Open PINs & Users to choose which plugins each PIN can see."),
     h("div", { className: "row" }, field("Repository Name", name), field("Country (Live TV only, optional)", country), field("Tag / Language (optional)", language)),
     h("div", { className: "row" }, field("Repository URL", url), h("button", { type: "button", onclick: load }, "Load Plugins")),
     h("div", { className: "checks" }, enabled.node),
     h("div", { className: "subpanel" },
       h("div", { className: "subpanel-head" }, h("h3", {}, "Select Plugins"), count),
-      h("p", { className: "muted" }, "Tick Movies for movie/show plugins, or Live TV / Sports for channel plugins. Unticked plugins are not installed."),
+      h("p", { className: "muted" }, "Tick Movies for movie/show plugins, Live TV for country/India channel plugins, or Sports for dedicated Browse → Sports plugins. Unticked plugins are not installed."),
       h("div", { className: "row" }, filter, h("button", { type: "button", onclick: () => { chosen.clear(); draw(); } }, "Untick All")),
       list),
     formButtons("repos", current),
@@ -970,15 +971,17 @@ function reposTab() {
     suggestions("languages", ["Multi", ...LANGUAGES]));
   if (current) load();
   const describeRepo = r => {
-    const movies = [], live = [];
+    const movies = [], live = [], sports = [];
     for (const raw of (r.plugins || [])) {
       const [pname, secs] = parsePlugin(raw);
       if (secs.has("movies")) movies.push(pname);
-      if (secs.has("live") || secs.has("sports")) live.push(pname);
+      if (secs.has("live")) live.push(pname);
+      if (secs.has("sports")) sports.push(pname);
     }
     const parts = [];
     if (movies.length) parts.push(`Movies (${movies.length}): ${movies.join(", ")}`);
     if (live.length) parts.push(`Live TV (${live.length}): ${live.join(", ")}`);
+    if (sports.length) parts.push(`Sports (${sports.length}): ${sports.join(", ")}`);
     if (!parts.length) parts.push("No plugins selected");
     if (r.country) parts.push(`Country: ${r.country}`);
     return parts.join(" · ");
