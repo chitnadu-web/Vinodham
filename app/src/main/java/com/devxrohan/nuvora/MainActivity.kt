@@ -620,6 +620,13 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
             launchPlayback(PlaybackLaunch(item, StreamResult(channel.url, "Server", "Server", headers = channel.headers), skipFindingScreen = true))
         }
     }
+    fun switchChannel(channel: LiveChannel) {
+        // Clear current playback first so launchPlayback/quickPlayFrom don't ignore the channel switch.
+        playing = null
+        pendingPlayback = null
+        playbackInstance++
+        playChannel(channel)
+    }
     val tmdbHero = HeroActions<TmdbTitle>(
         open = { openCatalogDetails(it) },
         play = { title ->
@@ -1002,7 +1009,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                             catch (_: Exception) { }
                         }
                     },
-                    onSwitchChannel = ::playChannel) { lastItem, lastEpisode ->
+                    onSwitchChannel = ::switchChannel) { lastItem, lastEpisode ->
                     val finished = currentVideo.copy(item = lastItem, initialEpisode = lastEpisode)
                     val returnToDetail = playbackReturnToDetail
                     if (returnToDetail != null) returnToDetail(finished)

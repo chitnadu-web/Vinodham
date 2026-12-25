@@ -2164,7 +2164,7 @@ internal fun PlaybackScreen(
 
         // Bottom Controls
         androidx.compose.animation.AnimatedVisibility(
-            visible = panelTab == null && controlsVisible && !showPauseDetails && !controlsLocked && !endedCardVisible && failure == null,
+            visible = panelTab == null && controlsVisible && !channelDrawerOpen && !showPauseDetails && !controlsLocked && !endedCardVisible && failure == null,
             modifier = Modifier.align(Alignment.BottomCenter),
             enter = androidx.compose.animation.fadeIn(),
             exit = androidx.compose.animation.fadeOut(),
@@ -2185,11 +2185,17 @@ internal fun PlaybackScreen(
                         channelName = activeLive?.name ?: playbackDisplayTitle(currentItem),
                         category = activeLive?.category.orEmpty(),
                         country = activeLive?.country.orEmpty(),
-                        hasDrawer = onSwitchChannel != null && liveChannels.isNotEmpty(),
-                        drawerOpen = channelDrawerOpen,
-                        onToggleDrawer = {
+                        isPaused = state.state != "playing",
+                        onJumpToLive = {
                             chromeInteraction++
-                            channelDrawerOpen = !channelDrawerOpen
+                            val window = LiveWindow.from(player.state.value, activeManifestInfo.value?.segmentMs)
+                            if (window != null) {
+                                seekLive(1f, toLive = true)
+                                if (player.state.value.state != "playing") command { player.play() }
+                            } else {
+                                command { openCurrentStream(0L, keepPicture = false) }
+                            }
+                            gestureStatus.show("Live")
                         },
                     )
                 }

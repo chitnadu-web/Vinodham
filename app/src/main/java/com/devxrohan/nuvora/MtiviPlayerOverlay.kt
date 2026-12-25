@@ -72,15 +72,14 @@ internal fun MtiviActionTile(
     }
 }
 
-/** mtivi-style frosted bottom bar for Live TV showing the active channel info and a button to open the channel drawer. */
+/** mtivi-style frosted bottom bar for Live TV showing the channel name and a clickable Live button to jump to the live edge. */
 @Composable
 internal fun MtiviLiveInfoBar(
     channelName: String,
     category: String,
     country: String,
-    hasDrawer: Boolean,
-    drawerOpen: Boolean,
-    onToggleDrawer: () -> Unit,
+    isPaused: Boolean,
+    onJumpToLive: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -95,32 +94,6 @@ internal fun MtiviLiveInfoBar(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(Modifier.size(8.dp).background(VinodhamColors.LiveDot, CircleShape))
-                    Text(
-                        "LIVE",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White.copy(alpha = 0.85f),
-                    )
-                    if (country.isNotBlank()) {
-                        Text(
-                            "·  $country",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = VinodhamColors.TextMuted,
-                        )
-                    }
-                    if (category.isNotBlank()) {
-                        Text(
-                            "·  $category",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = VinodhamColors.TextMuted,
-                        )
-                    }
-                }
                 Text(
                     channelName,
                     style = MaterialTheme.typography.titleLarge,
@@ -129,21 +102,40 @@ internal fun MtiviLiveInfoBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-            }
-            if (hasDrawer) {
-                val shape = RoundedCornerShape(10.dp)
-                Surface(
-                    onClick = onToggleDrawer,
-                    shape = shape,
-                    color = if (drawerOpen) Color.White else VinodhamColors.Crimson,
-                    contentColor = if (drawerOpen) Color(0xFF0D1824) else Color.White,
-                    modifier = Modifier.tvFocusHighlight(shape),
-                ) {
+                val meta = listOf(country, category).filter { it.isNotBlank() }.joinToString("  ·  ")
+                if (meta.isNotBlank()) {
                     Text(
-                        if (drawerOpen) "Hide Channels" else "Channels",
+                        meta,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = VinodhamColors.TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            val liveShape = RoundedCornerShape(50)
+            Surface(
+                onClick = onJumpToLive,
+                shape = liveShape,
+                color = if (isPaused) VinodhamColors.LiveDot else Color(0x33EF4444),
+                contentColor = Color.White,
+                border = BorderStroke(1.dp, VinodhamColors.LiveDot),
+                modifier = Modifier.tvFocusHighlight(liveShape),
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .size(7.dp)
+                            .background(if (isPaused) Color.White else VinodhamColors.LiveDot, CircleShape),
+                    )
+                    Text(
+                        if (isPaused) "Go Live" else "LIVE",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
                     )
                 }
             }
