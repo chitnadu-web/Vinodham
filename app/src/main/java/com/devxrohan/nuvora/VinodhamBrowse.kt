@@ -288,18 +288,11 @@ internal fun VinodhamBrowseScreen(
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                         )
                     }
-                    if (only.isNotEmpty()) {
-                        Text(
-                            only.joinToString(" · "),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = VinodhamColors.AmberSoft,
-                        )
-                    }
                 }
             }
         }
 
-        if (only.size != 1) item(key = "languages") {
+        item(key = "languages") {
             Box(Modifier.padding(horizontal = 16.dp)) { FilterRow("Language", languages, language) { picked = it } }
         }
 
