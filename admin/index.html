@@ -451,10 +451,22 @@ function newPinNumber() {
 }
 
 function pinsTab() {
-  const lookup = h("input", { placeholder: "Search or enter 6-digit PIN…", inputMode: "numeric" });
+  const lookup = h("input", { placeholder: "Search by PIN, user name, or note…" });
+  const matchesPin = (pin, q) => {
+    if (!q) return true;
+    const t = q.toLowerCase();
+    return pin.pin.toLowerCase().includes(t) ||
+      (pin.user_name || "").toLowerCase().includes(t) ||
+      (pin.note || "").toLowerCase().includes(t);
+  };
   const open = action(async () => {
-    const found = data.pins.find(pin => pin.pin === lookup.value.trim());
-    if (!found) throw new Error("No such PIN.");
+    const q = lookup.value.trim();
+    if (!q) throw new Error("Enter a PIN or user name.");
+    const ql = q.toLowerCase();
+    const found = data.pins.find(pin => pin.pin === q) ||
+      data.pins.find(pin => (pin.user_name || "").trim().toLowerCase() === ql) ||
+      data.pins.find(pin => matchesPin(pin, q));
+    if (!found) throw new Error(`No PIN or user matching "${q}".`);
     openPin = found.pin;
     render();
   });
@@ -475,7 +487,7 @@ function pinsTab() {
     h("div", { className: "stat-card" }, h("div", { className: "stat-label" }, "Movie Plugins"), h("div", { className: "stat-value" }, String(moviePluginSet.size))),
   );
 
-  const list = data.pins.map(pin => {
+  const renderPinItem = pin => {
     const devices = data.devices.filter(device => device.pin === pin.pin && device.active).length;
     const expired = pin.expires_at && new Date(pin.expires_at) < new Date();
     const statusLabel = !pin.enabled ? "Disabled" : expired ? "Expired" : "Active";
@@ -502,7 +514,17 @@ function pinsTab() {
         )),
       h("div", { className: "item-actions" },
         h("button", { className: openPin === pin.pin ? "primary" : "", onclick: () => { openPin = pin.pin; render(); window.scrollTo(0, 0); } }, openPin === pin.pin ? "Editing" : "Manage")));
-  });
+  };
+  const listHeading = h("h2", {}, `All PINs (${data.pins.length})`);
+  const listBox = h("div");
+  const drawList = () => {
+    const q = lookup.value.trim();
+    const filtered = data.pins.filter(pin => matchesPin(pin, q));
+    listHeading.textContent = q ? `Matching PINs (${filtered.length} / ${data.pins.length})` : `All PINs (${data.pins.length})`;
+    listBox.replaceChildren(...(filtered.length ? filtered.map(renderPinItem) : [h("p", { className: "muted" }, q ? `No PIN or user matching "${q}".` : "No PINs yet.")]));
+  };
+  lookup.addEventListener("input", drawList);
+  drawList();
   const current = data.pins.find(pin => pin.pin === openPin);
   return [
     stats,
@@ -511,7 +533,7 @@ function pinsTab() {
       h("div", { className: "row", style: "margin-bottom:0" }, lookup, h("button", { className: "primary" }, "Open PIN"),
         h("button", { type: "button", onclick: () => { openPin = "new"; render(); } }, "+ New PIN"))),
     openPin === "new" || current ? pinEditor(current) : null,
-    h("div", { className: "card" }, h("h2", {}, `All PINs (${data.pins.length})`), list.length ? list : h("p", { className: "muted" }, "No PINs yet.")),
+    h("div", { className: "card" }, listHeading, listBox),
   ];
 }
 
