@@ -429,11 +429,12 @@ const remove = (table, column, value, question) => action(async () => {
   await saved("Deleted.");
 });
 
-// A source's plugins are stored as "name|live,movies,series"; a bare name (older save) means every section.
+// A source's plugins are stored as "name|live,movies"; legacy "series" maps to "movies", and a bare name means live+movies.
 function parsePlugin(value) {
   const at = value.lastIndexOf("|");
-  if (at < 0) return [value, new Set(Object.keys(SECTIONS).filter(key => key !== "sports"))];
-  return [value.slice(0, at), new Set(value.slice(at + 1).split(",").filter(key => key in SECTIONS))];
+  if (at < 0) return [value, new Set(["live", "movies"])];
+  const mapped = value.slice(at + 1).split(",").map(k => k === "series" ? "movies" : k).filter(k => k in SECTIONS);
+  return [value.slice(0, at), new Set(mapped)];
 }
 const sectionNames = value => {
   const [name, sections] = parsePlugin(value);
@@ -460,11 +461,18 @@ function pinsTab() {
 
   const activePins = data.pins.filter(p => p.enabled && (!p.expires_at || new Date(p.expires_at) >= new Date())).length;
   const activeDevices = data.devices.filter(d => d.active).length;
+  const moviePluginSet = new Set();
+  for (const r of data.repos.filter(x => x.enabled)) {
+    for (const raw of (r.plugins || [])) {
+      const [pname, secs] = parsePlugin(raw);
+      if (secs.has("movies")) moviePluginSet.add(pname.toLowerCase());
+    }
+  }
   const stats = h("div", { className: "stats-grid" },
     h("div", { className: "stat-card" }, h("div", { className: "stat-label" }, "Active PINs"), h("div", { className: "stat-value" }, `${activePins} / ${data.pins.length}`)),
     h("div", { className: "stat-card" }, h("div", { className: "stat-label" }, "Active Devices"), h("div", { className: "stat-value" }, String(activeDevices))),
     h("div", { className: "stat-card" }, h("div", { className: "stat-label" }, "Live Playlists"), h("div", { className: "stat-value" }, String(data.playlists.filter(p => p.enabled).length))),
-    h("div", { className: "stat-card" }, h("div", { className: "stat-label" }, "VOD Sources"), h("div", { className: "stat-value" }, String(data.repos.filter(r => r.enabled).length))),
+    h("div", { className: "stat-card" }, h("div", { className: "stat-label" }, "Movie Plugins"), h("div", { className: "stat-value" }, String(moviePluginSet.size))),
   );
 
   const list = data.pins.map(pin => {
@@ -473,9 +481,9 @@ function pinsTab() {
     const statusLabel = !pin.enabled ? "Disabled" : expired ? "Expired" : "Active";
     const statusTone = !pin.enabled || expired ? "bad" : "ok";
     const pinGrants = data.grants.filter(g => g.pin === pin.pin);
-    const langs = pinGrants.filter(g => g.kind === "language").map(g => g.value);
+    const countries = pinGrants.filter(g => g.kind === "country").sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0)).map(g => g.value);
     const cats = pinGrants.filter(g => g.kind === "category").sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0)).map(g => g.value);
-    const provs = pinGrants.filter(g => g.kind === "provider").map(g => g.value);
+    const movieProvs = pinGrants.filter(g => g.kind === "provider" && moviePluginSet.has(g.value.toLowerCase())).map(g => g.value);
 
     return h("div", { className: "item" },
       h("div", {},
@@ -486,9 +494,9 @@ function pinsTab() {
           badge(`${devices}/${pin.max_devices} devices`),
         ),
         h("div", { className: "badges" },
-          badge("Languages: " + (langs.length ? langs.join(", ") : "All"), langs.length ? "amber" : ""),
-          badge("Live TV: " + (cats.length ? cats.join(" → ") : "Default order"), cats.length ? "amber" : ""),
-          provs.length ? badge(`Providers: ${provs.length} selected`, "amber") : badge("Providers: All enabled"),
+          badge("Countries: " + (countries.length ? countries.join(" → ") : "All enabled"), countries.length ? "amber" : ""),
+          badge("India Live TV: " + (cats.length ? cats.join(" → ") : "All 7"), cats.length ? "amber" : ""),
+          movieProvs.length ? badge("Movies: " + movieProvs.join(", "), "ok") : badge("Movies: All enabled plugins"),
           pin.expires_at ? badge("Expires " + new Date(pin.expires_at).toLocaleDateString()) : null,
         )),
       h("div", { className: "item-actions" },
@@ -520,21 +528,16 @@ function pinEditor(current) {
   const previewMovies = h("div");
   const providerDisplay = new Map(data.reportedProviders.map(p => [p.internal_name.toLowerCase(), p.display_name || p.internal_name]));
 
-  // Separate Live TV plugins from Movie plugins using repo section assignments.
+  // Separate Live TV plugins from Movie plugins strictly from enabled repos.
   const livePluginNames = new Map();
   const moviePluginNames = new Map();
-  for (const r of data.repos) {
+  for (const r of data.repos.filter(x => x.enabled)) {
     for (const raw of (r.plugins || [])) {
       const [pname, secs] = parsePlugin(raw);
       const key = pname.toLowerCase();
       if (secs.has("live") || secs.has("sports")) livePluginNames.set(key, pname);
-      if (secs.has("movies") || raw.toLowerCase().includes("series")) moviePluginNames.set(key, pname);
+      if (secs.has("movies")) moviePluginNames.set(key, pname);
     }
-  }
-  // Include any reported plugin not yet matched in Movie plugins so it's never hidden from admin.
-  for (const p of data.reportedProviders) {
-    const key = p.internal_name.toLowerCase();
-    if (!livePluginNames.has(key) && !moviePluginNames.has(key)) moviePluginNames.set(key, p.internal_name);
   }
 
   const grantedProviders = new Set(grants.filter(g => g.kind === "provider").map(g => g.value.toLowerCase()));
@@ -907,12 +910,19 @@ function reposTab() {
   const current = data.repos.find(row => row.id === editing.repos);
   const name = h("input", { value: current?.name || "", required: true, placeholder: "e.g. Main Repo" });
   const url = h("input", { type: "url", value: current?.url || "", required: true, placeholder: "https://…/repo.json" });
-  const language = h("input", { value: current?.language || "Telugu", required: true, list: "languages" });
-  const country = h("input", { value: current?.country || "", list: "countries", placeholder: "Auto-detect (or pick country)" });
+  const language = h("input", { value: current?.language || "Multi", list: "languages", placeholder: "Optional (default: Multi)" });
+  const country = h("input", { value: current?.country || "", list: "countries", placeholder: "Optional (Live TV country only)" });
   const enabled = check("Enabled", current ? current.enabled : true);
   const chosen = new Map((current?.plugins || []).map(parsePlugin));
   const count = h("span", { className: "badge amber" });
-  const showCount = () => count.textContent = `${chosen.size} selected`;
+  const showCount = () => {
+    let liveN = 0, movieN = 0;
+    for (const secs of chosen.values()) {
+      if (secs.has("live") || secs.has("sports")) liveN++;
+      if (secs.has("movies")) movieN++;
+    }
+    count.textContent = `${movieN} Movies · ${liveN} Live TV`;
+  };
   const filter = h("input", { placeholder: "Filter by name, type or language…" });
   const list = h("div", { className: "scroll" });
   let plugins = [];
@@ -942,24 +952,38 @@ function reposTab() {
   };
   showCount();
   const submit = action(() => saveRow("vin_repos", current,
-    { name: name.value.trim(), url: url.value.trim(), language: language.value.trim(), country: country.value.trim(), enabled: enabled.box.checked,
+    { name: name.value.trim(), url: url.value.trim(), language: language.value.trim() || "Multi", country: country.value.trim(), enabled: enabled.box.checked,
       plugins: [...chosen].map(([plugin, sections]) => `${plugin}|${Object.keys(SECTIONS).filter(key => sections.has(key)).join(",")}`) }, "repos"));
   const form = h("form", { className: "card", onsubmit: submit },
-    h("h2", {}, current ? "Edit Source" : "Add CloudStream Repository"),
-    h("div", { className: "row" }, field("Name (admin label)", name), field("Country (optional)", country), field("Language", language)),
+    h("h2", {}, current ? "Edit Repository" : "Add CloudStream Repository"),
+    h("p", { className: "muted" }, "Step 1: Paste the repo URL, click Load Plugins, and tick Movies (or Live TV / Sports) on the plugins you want available. Step 2: Open PINs & Users to choose which Movie or Live TV plugins each PIN can see."),
+    h("div", { className: "row" }, field("Repository Name", name), field("Country (Live TV only, optional)", country), field("Tag / Language (optional)", language)),
     h("div", { className: "row" }, field("Repository URL", url), h("button", { type: "button", onclick: load }, "Load Plugins")),
     h("div", { className: "checks" }, enabled.node),
     h("div", { className: "subpanel" },
-      h("div", { className: "subpanel-head" }, h("h3", {}, "Plugin Sections"), count),
-      h("p", { className: "muted" }, "Tick where each plugin should appear (Live TV, Sports, Movies). No tick = not installed."),
+      h("div", { className: "subpanel-head" }, h("h3", {}, "Select Plugins"), count),
+      h("p", { className: "muted" }, "Tick Movies for movie/show plugins, or Live TV / Sports for channel plugins. Unticked plugins are not installed."),
       h("div", { className: "row" }, filter, h("button", { type: "button", onclick: () => { chosen.clear(); draw(); } }, "Untick All")),
       list),
     formButtons("repos", current),
     suggestions("countries", data.countries.map(c => c.name)),
-    suggestions("languages", LANGUAGES));
+    suggestions("languages", ["Multi", ...LANGUAGES]));
   if (current) load();
-  return [form, contentList("repos", data.repos,
-    r => `${r.country ? r.country + " · " : ""}${r.language} · ${r.plugins.length} plugin(s) selected · ${r.url}`, "vin_repos")];
+  const describeRepo = r => {
+    const movies = [], live = [];
+    for (const raw of (r.plugins || [])) {
+      const [pname, secs] = parsePlugin(raw);
+      if (secs.has("movies")) movies.push(pname);
+      if (secs.has("live") || secs.has("sports")) live.push(pname);
+    }
+    const parts = [];
+    if (movies.length) parts.push(`Movies (${movies.length}): ${movies.join(", ")}`);
+    if (live.length) parts.push(`Live TV (${live.length}): ${live.join(", ")}`);
+    if (!parts.length) parts.push("No plugins selected");
+    if (r.country) parts.push(`Country: ${r.country}`);
+    return parts.join(" · ");
+  };
+  return [form, contentList("repos", data.repos, describeRepo, "vin_repos")];
 }
 
 /* ---------- App update ---------- */
