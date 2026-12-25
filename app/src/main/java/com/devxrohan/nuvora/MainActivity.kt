@@ -624,7 +624,6 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
         // Clear current playback first so launchPlayback/quickPlayFrom don't ignore the channel switch.
         playing = null
         pendingPlayback = null
-        playbackInstance++
         playChannel(channel)
     }
     val tmdbHero = HeroActions<TmdbTitle>(
@@ -1009,7 +1008,10 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                             catch (_: Exception) { }
                         }
                     },
-                    onSwitchChannel = ::switchChannel) { lastItem, lastEpisode ->
+                    onSwitchChannel = { next ->
+                        playbackInstance++
+                        switchChannel(next)
+                    }) { lastItem, lastEpisode ->
                     val finished = currentVideo.copy(item = lastItem, initialEpisode = lastEpisode)
                     val returnToDetail = playbackReturnToDetail
                     if (returnToDetail != null) returnToDetail(finished)
