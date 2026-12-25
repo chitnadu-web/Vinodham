@@ -95,7 +95,6 @@ internal fun PinGate(content: @Composable () -> Unit) {
     Box(
         Modifier
             .fillMaxSize()
-            .background(VinodhamColors.Background)
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown || checking) return@onPreviewKeyEvent false
                 when (event.nativeKeyEvent.keyCode) {
@@ -120,6 +119,7 @@ internal fun PinGate(content: @Composable () -> Unit) {
                 }
             },
     ) {
+        AtlasBackdrop()
         Column(
             Modifier
                 .safeDrawingPadding()

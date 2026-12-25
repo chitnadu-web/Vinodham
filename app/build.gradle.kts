@@ -80,8 +80,8 @@ android {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a")
-            isUniversalApk = diagnosticFlag("NUVORA_UNIVERSAL_APK").get()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = true
         }
     }
     packaging {

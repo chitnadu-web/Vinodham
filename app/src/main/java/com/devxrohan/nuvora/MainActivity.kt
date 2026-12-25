@@ -323,7 +323,14 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
     val homePage = if (catalogHome) Destination.Explore else Destination.Home
     var sourcePickerOpen by remember { mutableStateOf(false) }
     var sourcePickerSession by remember { mutableIntStateOf(0) }
-    var page by rememberSaveable { mutableStateOf(Destination.Launcher) }
+    var page by rememberSaveable { mutableStateOf(Destination.LiveTv) }
+    val startupContext = LocalContext.current
+    var startupUpdate by remember { mutableStateOf<VinodhamUpdateInfo?>(null) }
+    LaunchedEffect(Unit) {
+        VinodhamAccess.refresh(startupContext)
+        startupUpdate = runCatching { VinodhamUpdate.check(startupContext) }.getOrNull()
+    }
+    startupUpdate?.let { VinodhamUpdateDialog(it) { startupUpdate = null } }
     var selected by remember { mutableStateOf<TmdbTitle?>(null) }
     val trackerSessions by tracking.sessions.collectAsState()
     val traktRevision by tracking.traktSessionRevision.collectAsState()
@@ -1048,8 +1055,8 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
     }
     BackHandler(subpage) { page = Destination.Settings }
     BackHandler(page == Destination.Search && searchFromHome, onBack = ::returnToHomeFromSearch)
-    BackHandler(page != Destination.Launcher && !subpage && !(page == Destination.Search && searchFromHome)) {
-        page = Destination.Launcher
+    BackHandler(page != Destination.LiveTv && !subpage && !(page == Destination.Search && searchFromHome)) {
+        page = Destination.LiveTv
     }
     val tvDetailsOpen = television &&
         (selected != null || providerTitle != null || addonTitle != null)
@@ -1086,57 +1093,29 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
         val contentFocus = remember { FocusRequester() }
         val railFocus = remember { FocusRequester() }
         val bannerFocus = remember { FocusRequester() }
-        Scaffold(
-            containerColor = MaterialTheme.colorScheme.background,
-            contentWindowInsets = ScaffoldDefaults.contentWindowInsets.exclude(WindowInsets.statusBars),
-            snackbarHost = { AppNoticeOverlay(notices, wide) },
-            bottomBar = {
-                if (!wide && !fullScreen) CompactNavigation(primary, navigationPage, pick)
-            },
-        ) { insets ->
-            Row(Modifier.fillMaxSize().padding(insets)) {
-                if (wide && !fullScreen) {
-                    val railSelection = when {
-                        subpage -> Destination.Settings
-                        navigationPage == Destination.Home || navigationPage == Destination.LiveTv -> Destination.Launcher
-                        else -> navigationPage
+        Box(Modifier.fillMaxSize()) {
+            AtlasBackdrop()
+            Scaffold(
+                containerColor = Color.Transparent,
+                contentWindowInsets = ScaffoldDefaults.contentWindowInsets.exclude(WindowInsets.statusBars),
+                snackbarHost = { AppNoticeOverlay(notices, wide) },
+            ) { insets ->
+                val showAtlasBar = !subpage && page != Destination.Launcher
+                Column(Modifier.fillMaxSize().padding(insets)) {
+                    if (showAtlasBar) {
+                        AtlasTopBar(
+                            current = page,
+                            onSelect = pick,
+                            onSwitchPin = { VinodhamAccess.signOut(startupContext) },
+                        )
                     }
-                    if (television) {
-                        AppSidebar(primary, railSelection, railFocus, enterContent = {
-                            val bannerPage = page == Destination.Home || page == Destination.Explore
-                            val enteredBanner = bannerPage && runCatching { bannerFocus.requestFocus() }.getOrDefault(false)
-                            enteredBanner || contentFocus.requestFocus()
-                        }, open = pick)
-                    } else {
-                        NavigationRail {
-                            primary.forEach { destination ->
-                                NavigationRailItem(railSelection == destination, { pick(destination) },
-                                    icon = { DestinationIcon(destination) },
-                                    label = { Text(appStringResource(destination.label)) })
-                            }
-                        }
-                    }
-                }
-                val contentArea = if (television) {
-                    Modifier.focusRequester(contentFocus)
-                        .focusProperties {
-                            onExit = {
-                                if (requestedFocusDirection == FocusDirection.Left && !fullScreen && railFocus.requestFocus()) {
-                                    cancelFocusChange()
-                                }
-                            }
-                        }
-                        .focusRestorer().focusGroup()
-                        .padding(end = 18.dp, top = 12.dp, bottom = 8.dp)
-                } else Modifier
-                Column(Modifier.weight(1f).fillMaxHeight().then(contentArea)) {
                     StartupRecoveryBanner(StartupJob.Providers, providerRecovery)
                     StartupRecoveryBanner(StartupJob.Downloads, downloadRecovery)
                     val route = if (page == Destination.Search && searchFromHome) "provider-search" else page.name
                     val ownHeader = page in setOf(Destination.Home, Destination.Explore)
-                    val showTitle = page !in setOf(Destination.Home, Destination.Explore, Destination.Search,
+                    val showTitle = !showAtlasBar && page !in setOf(Destination.Home, Destination.Explore, Destination.Search,
                         Destination.CloudStream, Destination.Stremio, Destination.Nuvio, Destination.Launcher, Destination.LiveTv)
-                    val inset = if (!ownHeader && !showTitle) Modifier.statusBarsPadding() else Modifier
+                    val inset = if (!showAtlasBar && !ownHeader && !showTitle) Modifier.statusBarsPadding() else Modifier
                     val continueWatching: (@Composable () -> Unit)? =
                         if (pickerPreview && page == Destination.Explore && settings.recordHistory && watching.isNotEmpty()) {
                             {
@@ -1158,7 +1137,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                         Column(Modifier.weight(1f).fillMaxWidth().then(entrance).then(inset)) {
                             if (showTitle) TopAppBar(
                                 title = { Text(appStringResource(page.label)) },
-                                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                             )
                             if (catalogPreview == "tabs" && page in setOf(Destination.Home, Destination.Explore)) {
                                 PreviewCatalogChips(settings.exploreMode.takeIf { page == Destination.Explore },

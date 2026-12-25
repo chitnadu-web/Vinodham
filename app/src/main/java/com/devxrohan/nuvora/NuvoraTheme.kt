@@ -18,34 +18,38 @@ private val Outfit = FontFamily(
 )
 
 internal object VinodhamColors {
-    val Background = Color(0xFF141415)
-    val Surface = Color(0xFF0F0F10)
-    val SurfaceLow = Color(0xFF141415)
-    val SurfaceCard = Color(0xFF19191B)
-    val SurfaceElevated = Color(0xFF232325)
-    val SurfaceHighest = Color(0xFF2C2C2F)
-    val Border = Color(0x14EDEDED)
-    val Crimson = Color(0xFFE50914)
-    val CrimsonBright = Color(0xFFE50914)
-    val CrimsonDark = Color(0xFF3A1215)
-    // Quiet secondary neutral tokens so chrome never competes with the single crimson accent.
-    val Amber = Color(0xFFA1A1A6)
-    val AmberSoft = Color(0xFFEDEDED)
-    val TextPrimary = Color(0xFFEDEDED)
-    val TextMuted = Color(0xFF85858B)
+    val Background = Color(0xFF0D1824)
+    val Surface = Color(0xFF0A131D)
+    val SurfaceLow = Color(0xFF101E2E)
+    val SurfaceCard = Color(0xCC162638)
+    val SurfaceElevated = Color(0xD91E334B)
+    val SurfaceHighest = Color(0xFF284260)
+    val GlassBar = Color(0xB8111F30)
+    val Border = Color(0x24E2EEFF)
+    val BorderStrong = Color(0x52E2EEFF)
+    // Atlas Blue active accent (tabs, primary actions, focus highlights)
+    val Crimson = Color(0xFF3B82F6)
+    val CrimsonBright = Color(0xFF60A5FA)
+    val CrimsonDark = Color(0xFF1D3E78)
+    // Dedicated live-broadcast dot color
+    val LiveDot = Color(0xFFEF4444)
+    val Amber = Color(0xFF93C5FD)
+    val AmberSoft = Color(0xFFE2EEFF)
+    val TextPrimary = Color(0xFFEEF4FC)
+    val TextMuted = Color(0xFF96ACC7)
 }
 
 private val cinemaDark = darkColorScheme(
     primary = VinodhamColors.Crimson,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFF2B1416),
-    onPrimaryContainer = Color(0xFFF5D0D2),
-    secondary = VinodhamColors.TextPrimary,
-    onSecondary = Color(0xFF141415),
+    primaryContainer = Color(0xFF1A3561),
+    onPrimaryContainer = Color(0xFFDBEAFE),
+    secondary = VinodhamColors.Amber,
+    onSecondary = Color(0xFF0A131D),
     secondaryContainer = VinodhamColors.SurfaceElevated,
     onSecondaryContainer = VinodhamColors.TextPrimary,
-    tertiary = VinodhamColors.Crimson,
-    onTertiary = Color.White,
+    tertiary = VinodhamColors.CrimsonBright,
+    onTertiary = Color(0xFF0A131D),
     background = VinodhamColors.Background,
     onBackground = VinodhamColors.TextPrimary,
     surface = VinodhamColors.Surface,
@@ -57,10 +61,10 @@ private val cinemaDark = darkColorScheme(
     surfaceContainer = VinodhamColors.SurfaceCard,
     surfaceContainerHigh = VinodhamColors.SurfaceElevated,
     surfaceContainerHighest = VinodhamColors.SurfaceHighest,
-    outline = Color(0x29EDEDED),
+    outline = VinodhamColors.BorderStrong,
     outlineVariant = VinodhamColors.Border,
-    error = Color(0xFFE5484D),
-    onError = Color.White,
+    error = Color(0xFFF87171),
+    onError = Color(0xFF1F0909),
 )
 
 @Composable
