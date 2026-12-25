@@ -81,6 +81,7 @@ internal fun AtlasTopBar(
             .padding(horizontal = if (remote) 28.dp else 12.dp, vertical = if (remote) 14.dp else 10.dp),
     ) {
         val wide = maxWidth >= 680.dp || remote
+        val showClock = wide || maxWidth >= 380.dp
         val dateText = remember(now, wide) {
             val pattern = if (wide) "EEEE, MMM d  ·  h:mm a" else "h:mm a"
             SimpleDateFormat(pattern, Locale.getDefault()).format(Date(now))
@@ -141,7 +142,7 @@ internal fun AtlasTopBar(
             Spacer(Modifier.weight(1f))
 
             // Right side: Date/Time + Search + Settings + Profile avatar
-            if (wide || maxWidth >= 380.dp) {
+            if (showClock) {
                 Text(
                     dateText,
                     style = MaterialTheme.typography.labelMedium,
