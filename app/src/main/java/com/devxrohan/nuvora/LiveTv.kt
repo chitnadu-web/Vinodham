@@ -84,7 +84,6 @@ private fun cloudChannel(category: String, title: ProviderTitle, sports: Boolean
 private const val SPORTS = "Sports"
 // Always offered: most of their channels only turn up when the plugins are searched.
 internal val MAIN_LANGUAGES = listOf("Telugu", "Tamil", "Malayalam", "Kannada", "Hindi")
-private val LIVE_CATEGORY_DEFAULTS = listOf("Telugu", "Hindi", "English", "Sports", "Tamil", "Malayalam", "Kannada")
 
 // Lists tag names with a region, as in "IN| " or "ASIA-IN| "; channels are ordered by what follows.
 private val REGION_PREFIX = Regex("""^\s*\|?\s*([A-Za-z]{2,5}(?:[- ][A-Za-z]{2,3})?)\s*[|:]\s*""")
@@ -358,7 +357,6 @@ internal object LiveTv {
 
 private const val TAB_FAVORITES = "★ Favorites"
 private const val TAB_RECENT = "Recent"
-private const val TAB_SPORTS = "Sports"
 
 @Composable
 internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, onPlay: (LiveChannel) -> Unit) {
@@ -379,22 +377,29 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
     val focus = LocalFocusManager.current
     LaunchedEffect(playlists) { load = LiveTv.load(playlists) }
 
-    val countryNames = remember(countries) { countries.map { it.name }.filterNot { it.equals(TAB_SPORTS, true) } }
-    val topTabs = remember(countryNames) { listOf(TAB_FAVORITES, TAB_RECENT, TAB_SPORTS) + countryNames }
-    val isSpecialTab = selectedCountryName == TAB_FAVORITES || selectedCountryName == TAB_RECENT || selectedCountryName == TAB_SPORTS
+    val only = VinodhamAccess.catalog.onlyLanguages
+    val onlyCategories = VinodhamAccess.catalog.onlyCategories
+    val categories = onlyCategories
+
+    val countryNames = remember(countries) { countries.map { it.name } }
+    val topTabs = remember(countryNames) { listOf(TAB_FAVORITES, TAB_RECENT) + countryNames }
+    val isLocalTab = selectedCountryName == TAB_FAVORITES || selectedCountryName == TAB_RECENT
     LaunchedEffect(countryNames) {
-        if (!isSpecialTab) {
+        if (!isLocalTab) {
             if (countryNames.isEmpty()) {
-                selectedCountryName = TAB_SPORTS
+                selectedCountryName = TAB_FAVORITES
             } else if (selectedCountryName == null || selectedCountryName !in countryNames) {
                 selectedCountryName = countryNames.first()
             }
         }
     }
-    val selectedCountry = remember(countries, selectedCountryName, isSpecialTab) {
-        if (isSpecialTab) null else selectedCountryName?.let { name -> countries.firstOrNull { it.name.equals(name, true) } }
+    val isSportsBrowse = selectedCountryName.equals(SPORTS, ignoreCase = true)
+    val selectedCountry = remember(countries, selectedCountryName, isLocalTab, isSportsBrowse) {
+        if (isLocalTab || isSportsBrowse) null
+        else selectedCountryName?.let { name -> countries.firstOrNull { it.name.equals(name, true) } }
     }
-    val showLanguageBar = !isSpecialTab && (countries.isEmpty() || selectedCountry?.hasLanguages == true)
+    val showLanguageBar = !isLocalTab && !isSportsBrowse && categories.isNotEmpty() &&
+        (countries.isEmpty() || selectedCountry?.hasLanguages == true)
     LaunchedEffect(showLanguageBar) {
         if (!showLanguageBar) category = null
     }
@@ -422,23 +427,18 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
         return
     }
     val failed = data?.failedPlaylists.orEmpty()
-    val only = VinodhamAccess.catalog.onlyLanguages
-    val onlyCategories = VinodhamAccess.catalog.onlyCategories
-    val categories = remember(onlyCategories) {
-        onlyCategories.ifEmpty { LIVE_CATEGORY_DEFAULTS }
-    }
     LaunchedEffect(categories) {
         if (category != null && category !in categories) category = null
     }
     // A plugin's home page only carries some of its channels, so a search, country, or language asks the plugins as well.
     val providers = remember(cloud.providers, sports.providers) { (cloud.providers + sports.providers).distinctBy { it.key } }
     var searching by remember { mutableStateOf(false) }
-    val found by produceState(emptyList<LiveChannel>(), search, category, selectedCountry, showLanguageBar, isSpecialTab, providers, only, categories) {
+    val found by produceState(emptyList<LiveChannel>(), search, category, selectedCountry, showLanguageBar, isLocalTab, isSportsBrowse, providers, only, categories) {
         value = emptyList()
         val typed = search.trim().takeIf { it.length >= 2 }
         val terms = when {
             typed != null -> listOf(typed)
-            isSpecialTab -> emptyList()
+            isLocalTab || isSportsBrowse -> emptyList()
             selectedCountry != null && !selectedCountry.hasLanguages -> listOf(selectedCountry.name)
             category == SPORTS -> emptyList()
             showLanguageBar -> category?.let(::listOf) ?: only.ifEmpty { categories.filter { it != SPORTS } }
@@ -469,15 +469,15 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
     val recentKey: Any = if (selectedCountryName == TAB_RECENT) recentIds else Unit
     val visible by produceState(
         emptyList<LiveChannel>(),
-        mergedChannels, selectedCountryName, selectedCountry, showLanguageBar, category, search, only, onlyCategories, favKey, recentKey,
+        mergedChannels, selectedCountryName, isSportsBrowse, selectedCountry, showLanguageBar, category, search, only, onlyCategories, favKey, recentKey,
     ) {
         value = withContext(Dispatchers.Default) {
             val base = mergedChannels.matching(search)
-            when (selectedCountryName) {
-                TAB_FAVORITES -> base.filter { ch ->
+            when {
+                selectedCountryName == TAB_FAVORITES -> base.filter { ch ->
                     LiveTvMemory.channelId(ch) in favIds || ch.alternates.any { LiveTvMemory.channelId(it) in favIds }
                 }.sortedByDisplayName()
-                TAB_RECENT -> {
+                selectedCountryName == TAB_RECENT -> {
                     val byId = HashMap<String, LiveChannel>(base.size * 2)
                     for (ch in base) {
                         byId[LiveTvMemory.channelId(ch)] = ch
@@ -485,7 +485,7 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
                     }
                     recentIds.mapNotNull { byId[it] }.distinctBy { it.key }
                 }
-                TAB_SPORTS -> base.filter { ch ->
+                isSportsBrowse -> base.filter { ch ->
                     ch.inCategory(SPORTS) || ch.alternates.any { it.inCategory(SPORTS) }
                 }.sortedByDisplayName()
                 else -> base
@@ -632,7 +632,7 @@ internal fun LiveTvScreen(store: ProviderRepository, catalog: ProviderCatalog, o
                                 channels.isEmpty() && failed.isNotEmpty() -> "Could not load the channels. Check your connection and try again."
                                 channels.isEmpty() -> "No live channels are available for your PIN yet."
                                 search.isNotBlank() -> "No channels match \"${search.trim()}\"."
-                                selectedCountryName == TAB_SPORTS || category == SPORTS -> "No sports channels yet."
+                                isSportsBrowse || category == SPORTS -> "No sports channels yet."
                                 else -> "No channels match this filter."
                             },
                             color = VinodhamColors.TextMuted,
