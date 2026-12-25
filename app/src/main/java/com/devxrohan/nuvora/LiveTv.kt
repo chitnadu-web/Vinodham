@@ -202,15 +202,8 @@ private fun LiveChannel.inCategory(selected: String): Boolean =
 
 internal fun LiveChannel.matchesCountry(target: VinodhamAccess.Country): Boolean {
     val tokens = target.keywords
-    // 1. Explicit country tag from Supabase playlist/repo or M3U tvg-country.
-    if (country.isNotBlank()) {
-        if (country.equals(target.name, true) || containsWord(country, target.name)) return true
-        for (t in tokens) {
-            if (country.equals(t, true) || containsWord(country, t)) return true
-        }
-        return false
-    }
-    // 2. Leading region prefix in channel name, e.g. "IN| Star Plus", "AU: ABC News", "ASIA-IN| ...".
+    // 1. Leading region prefix in channel name, e.g. "IN| Star Plus", "RU| 3ABN", "AU: ABC News", "ASIA-IN| ...".
+    // When a channel has an explicit region prefix, trust it and reject non-matching foreign prefixes immediately.
     val prefix = REGION_PREFIX.find(name)?.groupValues?.getOrNull(1)
     if (prefix != null) {
         val parts = prefix.split('-', ' ')
@@ -219,6 +212,15 @@ internal fun LiveChannel.matchesCountry(target: VinodhamAccess.Country): Boolean
             if (part.equals(target.name, true)) return true
             for (t in tokens) if (part.equals(t, true)) return true
         }
+        return false
+    }
+    // 2. Explicit country tag from Supabase playlist/repo or M3U tvg-country.
+    if (country.isNotBlank()) {
+        if (country.equals(target.name, true) || containsWord(country, target.name)) return true
+        for (t in tokens) {
+            if (country.equals(t, true) || containsWord(country, t)) return true
+        }
+        return false
     }
     // 3. M3U group-title, CloudStream section/category, language, or channel name.
     if (matchesToken(target.name)) return true
@@ -229,7 +231,8 @@ internal fun LiveChannel.matchesCountry(target: VinodhamAccess.Country): Boolean
 private fun LiveChannel.matchesToken(token: String): Boolean {
     if (token.isEmpty()) return false
     return if (token.length <= 3) {
-        group.equals(token, true) || category.equals(token, true) || containsWord(group, token)
+        // Exact match only for 2-3 letter codes (e.g. "IN", "US", "UK") so "IN" never matches the English word "in".
+        group.equals(token, true) || category.equals(token, true)
     } else {
         containsWord(group, token) || containsWord(category, token) ||
             containsWord(language, token) || containsWord(name, token)
