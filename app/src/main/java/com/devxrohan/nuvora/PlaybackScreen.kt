@@ -247,8 +247,9 @@ internal fun PlaybackScreen(
     var softwareRetry by remember(launch) { mutableStateOf(false) }
     var autoQualityCap by remember { mutableIntStateOf(adaptiveDeviceHeight) }
     var openedQualityCap by remember { mutableIntStateOf(adaptiveDeviceHeight) }
+    var openedQualityManual by remember { mutableStateOf(false) }
     val engineManifest by player.adaptiveInfo.collectAsState()
-    val qualityLadder = (engineManifest ?: activeManifestInfo.value)?.heights.orEmpty()
+    val qualityLadder = (engineManifest ?: activeManifestInfo.value)?.heights.orEmpty().takeIf { it.size > 1 }.orEmpty()
     var sameSourceRetries by remember { mutableIntStateOf(0) }
     var sessionReopens by remember { mutableIntStateOf(0) }
     var recovering by remember { mutableStateOf(false) }
@@ -457,6 +458,7 @@ internal fun PlaybackScreen(
         autoQualityCap = preferredAdaptiveHeight(adaptiveRecoveryCap, quality)
         val adaptiveMaxHeight = if (activeStream.appLocalMedia) Int.MAX_VALUE else qualityPick ?: autoQualityCap
         openedQualityCap = adaptiveMaxHeight
+        openedQualityManual = qualityPick != null
         val bufferPlan = if (live || useMedia3 || activeStream.appLocalMedia) null else networkBufferPlan(
             context = context,
             stream = activeStream,
@@ -472,7 +474,7 @@ internal fun PlaybackScreen(
             if (live) add(":adaptive-livedelay=$liveDelayMs")
             bufferPlan?.let { add(it.mediaOption) }
             if (adaptiveMaxHeight != adaptiveDeviceHeight) add(":adaptive-maxheight=$adaptiveMaxHeight")
-            if (qualityPick != null) add(":adaptive-logic=highest")
+            add(if (qualityPick != null) ":adaptive-logic=highest" else ":adaptive-logic=predictive")
             if (!useMedia3 && (!hardwareFirst || softwareRetry)) add(":codec=all")
             if (preferred.isNotEmpty()) add(":audio-language=${preferred.joinToString(",")}")
         }
@@ -533,6 +535,7 @@ internal fun PlaybackScreen(
                 formatMime = source.adaptiveMimeType(),
                 subtitlesOff = subtitleExplicitOff || !subtitlePicked && settings.subtitlesOff,
                 qualityCap = adaptiveMaxHeight,
+                manualQualityHeight = qualityPick,
                 audioLanguages = preferred,
                 metered = metered,
                 bufferMb = settings.bufferOverrideMb,
@@ -1682,7 +1685,14 @@ internal fun PlaybackScreen(
         if (height == qualityPick || (height != null && height !in qualityLadder)) return
         qualityPick = height
         val cap = height ?: autoQualityCap
-        if (cap == openedQualityCap) return
+        val manual = height != null
+        // Media3 applies manual locks and Auto ABR live without restarting playback.
+        if (player.setVideoQuality(height, autoQualityCap)) {
+            openedQualityCap = cap
+            openedQualityManual = manual
+            return
+        }
+        if (cap == openedQualityCap && manual == openedQualityManual) return
         val latest = player.state.value
         val position = latest.position.takeIf { it > 0 } ?: resumeTargetMs
         command { openCurrentStream(startMs = position, keepPicture = true) }
@@ -2333,7 +2343,8 @@ internal fun PlaybackScreen(
                 onPickQuality = { height ->
                     if (height == qualityPick) closePanel()
                     else {
-                        val reopen = (height ?: autoQualityCap) != openedQualityCap
+                        val reopen = !player.usesMedia3 &&
+                            ((height ?: autoQualityCap) != openedQualityCap || (height != null) != openedQualityManual)
                         closePanel(resumePlayback = !reopen)
                         pickQuality(height)
                     }

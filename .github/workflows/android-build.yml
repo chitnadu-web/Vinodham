@@ -43,7 +43,7 @@ jobs:
           # The runner sets XDG_CONFIG_HOME, which would make Gradle look for the key somewhere else.
           ANDROID_USER_HOME: /home/runner/.android
         run: |
-          bash gradlew :app:assembleDebug \
+          bash gradlew :app:testDebugUnitTest :app:assembleDebug \
             -Pandroid.settings.executionProfile=ciOptimized \
             -Pkotlin.compiler.execution.strategy=in-process \
             --build-cache --max-workers=2 --console=plain \

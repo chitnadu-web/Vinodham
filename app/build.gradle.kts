@@ -158,4 +158,5 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:1.9.3")
     implementation("androidx.media3:media3-exoplayer-dash:1.9.3")
     implementation("androidx.media3:media3-ui:1.9.3")
+    testImplementation("junit:junit:4.13.2")
 }

@@ -53,8 +53,8 @@ internal data class SettingsState(
     val tvOverscanDp: Int = 0,
     val dns: AppDnsSettings = AppDnsSettings(),
     val startScreen: StartScreen = StartScreen.Home,
-    val wifiQuality: QualityPreference = QualityPreference.q1080,
-    val mobileQuality: QualityPreference = QualityPreference.q1080,
+    val wifiQuality: QualityPreference = QualityPreference.any,
+    val mobileQuality: QualityPreference = QualityPreference.any,
     val qualityFilter: QualityFilterMode = QualityFilterMode.any,
     val audioLanguage: String = "",
     val subtitlesOff: Boolean = false,
@@ -238,9 +238,9 @@ internal class SettingsRepository(context: Context) {
         startScreen = StartScreen.choices.firstOrNull { it.route == preferences.getString("default_home_screen", null) }
             ?: StartScreen.Home,
         wifiQuality = QualityPreference.entries.firstOrNull { it.name == preferences.getString("wifi_quality", null) }
-            ?: QualityPreference.q1080,
+            ?: QualityPreference.any,
         mobileQuality = QualityPreference.entries.firstOrNull { it.name == preferences.getString("mobile_quality", null) }
-            ?: QualityPreference.q1080,
+            ?: QualityPreference.any,
         qualityFilter = QualityFilterMode.entries.firstOrNull { it.name == preferences.getString("quality_filter_mode", null) }
             ?: QualityFilterMode.any,
         audioLanguage = preferences.getString("preferred_audio_language", "").orEmpty(),
