@@ -81,11 +81,22 @@ android {
             isEnable = true
             reset()
             include("arm64-v8a", "armeabi-v7a")
-            isUniversalApk = true
+            isUniversalApk = false
         }
     }
     packaging {
         jniLibs.useLegacyPackaging = true
+    }
+    signingConfigs {
+        val keystorePath = System.getenv("VINODHAM_KEYSTORE_PATH")
+        if (!keystorePath.isNullOrBlank() && file(keystorePath).isFile) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("VINODHAM_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("VINODHAM_KEY_ALIAS")
+                keyPassword = System.getenv("VINODHAM_KEY_PASSWORD")
+            }
+        }
     }
     buildTypes {
         debug {
@@ -100,6 +111,7 @@ android {
             if (!diagnosticFlag("NUVORA_OPTIMIZED_DEBUG").get()) proguardFiles("proguard-debug.pro")
         }
         release {
+            signingConfig = signingConfigs.findByName("release")
             buildConfigField("String", "CATALOG_PREVIEW", "\"picker\"")
             isMinifyEnabled = true
             isShrinkResources = true

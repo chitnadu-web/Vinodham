@@ -51,7 +51,7 @@ jobs:
       - name: Check the APK is signed with the saved key
         run: |
           key=$(keytool -list -v -keystore ~/.android/debug.keystore -storepass android | grep -m1 'SHA256:' | awk '{print $2}' | tr -d ':' | tr 'A-F' 'a-f')
-          apk=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/*universal*.apk | grep -m1 'SHA-256 digest' | awk '{print $NF}')
+          apk=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/*arm64-v8a*.apk | grep -m1 'SHA-256 digest' | awk '{print $NF}')
           echo "saved key: $key"
           echo "apk:       $apk"
           test "$key" = "$apk"
@@ -66,12 +66,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           code=$((100 + GITHUB_RUN_NUMBER))
-          cp $(ls app/build/outputs/apk/debug/*universal*.apk | head -n1) Vinodham.apk
-          cp $(ls app/build/outputs/apk/debug/*armeabi-v7a*.apk | head -n1) Vinodham-firestick-32bit.apk
-          cp $(ls app/build/outputs/apk/debug/*arm64-v8a*.apk | head -n1) Vinodham-phone-64bit.apk
-          gh release create "build-$code" Vinodham.apk Vinodham-firestick-32bit.apk Vinodham-phone-64bit.apk --target "$GITHUB_SHA" \
-            --title "Vinodham build $code" --notes "Version code $code (Universal APK works on Phones & Fire TV Sticks)" --prerelease
-          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/build-$code/Vinodham.apk"
+          cp $(ls app/build/outputs/apk/debug/*arm64-v8a*.apk | head -n1) Vinodham-64bit.apk
+          cp $(ls app/build/outputs/apk/debug/*armeabi-v7a*.apk | head -n1) Vinodham-32bit.apk
+          gh release create "build-$code" Vinodham-64bit.apk Vinodham-32bit.apk --target "$GITHUB_SHA" \
+            --title "Vinodham build $code" --notes "Version code $code · Vinodham-64bit.apk (phones & 64-bit TV) · Vinodham-32bit.apk (Fire TV Sticks & 32-bit Google/Android TV)" --prerelease
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/build-$code/Vinodham-64bit.apk"
           echo "### Publish in the admin portal" >> "$GITHUB_STEP_SUMMARY"
           echo "Version code: **$code**" >> "$GITHUB_STEP_SUMMARY"
-          echo "APK URL: $url" >> "$GITHUB_STEP_SUMMARY"
+          echo "APK URL (auto-picks 64-bit or 32-bit per device): $url" >> "$GITHUB_STEP_SUMMARY"

@@ -605,6 +605,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
         },
     )
     fun playChannel(channel: LiveChannel) {
+        LiveTvMemory.recordPlayed(startupContext, channel)
         val cloudTitle = channel.title
         if (cloudTitle != null) {
             val item = cloudTitle.watchlistItem().copy(
@@ -1000,7 +1001,8 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                             catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                             catch (_: Exception) { }
                         }
-                    }) { lastItem, lastEpisode ->
+                    },
+                    onSwitchChannel = ::playChannel) { lastItem, lastEpisode ->
                     val finished = currentVideo.copy(item = lastItem, initialEpisode = lastEpisode)
                     val returnToDetail = playbackReturnToDetail
                     if (returnToDetail != null) returnToDetail(finished)

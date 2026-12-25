@@ -61,6 +61,22 @@ internal object VinodhamUpdate {
         return info.takeIf { it.url.startsWith("https://") && it.code > installedCode(context) }
     }
 
+    private fun resolveApkUrl(rawUrl: String): String {
+        val is64Bit = Build.SUPPORTED_64_BIT_ABIS.any { it.equals("arm64-v8a", ignoreCase = true) }
+        val targetFile = if (is64Bit) "Vinodham-64bit.apk" else "Vinodham-32bit.apk"
+        val fileName = rawUrl.substringAfterLast('/')
+        return if (fileName in setOf(
+                "Vinodham.apk",
+                "Vinodham-64bit.apk",
+                "Vinodham-32bit.apk",
+                "Vinodham-phone-64bit.apk",
+                "Vinodham-firestick-32bit.apk",
+            )
+        ) {
+            rawUrl.substringBeforeLast('/') + "/" + targetFile
+        } else rawUrl
+    }
+
     suspend fun download(context: Context, info: VinodhamUpdateInfo, onProgress: (Float) -> Unit): File =
         withContext(Dispatchers.IO) {
             val folder = File(context.cacheDir, "app-updates").apply { mkdirs() }
@@ -68,8 +84,9 @@ internal object VinodhamUpdate {
             val target = File(folder, "vinodham-${info.code}.apk")
             val partial = File(folder, "download.part")
             val maxBytes = 256L * 1024 * 1024
-            if (!info.url.startsWith("https://")) throw IOException("Insecure update URL")
-            var connection = URL(info.url).openConnection() as HttpURLConnection
+            val resolvedUrl = resolveApkUrl(info.url)
+            if (!resolvedUrl.startsWith("https://")) throw IOException("Insecure update URL")
+            var connection = URL(resolvedUrl).openConnection() as HttpURLConnection
             try {
                 connection.connectTimeout = 15000
                 connection.readTimeout = 30000

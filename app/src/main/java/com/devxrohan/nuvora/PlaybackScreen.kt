@@ -82,8 +82,11 @@ internal fun PlaybackScreen(
     onSourcePlayed: (StreamResult) -> Unit,
     retain: (PlaybackLaunch) -> Unit,
     sync: (MediaItem, String, Double, String) -> Unit,
+    onSwitchChannel: ((LiveChannel) -> Unit)? = null,
     onClose: (MediaItem, MediaEpisode?) -> Unit,
 ) {
+    var channelDrawerOpen by remember { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(channelDrawerOpen) { channelDrawerOpen = false }
     val view = LocalView.current
     val log = remember(launch) { PlaybackDiagnostics() }
     val diagnostics = log.takeIf { settings.playbackDiagnostics }
@@ -2037,6 +2040,8 @@ internal fun PlaybackScreen(
                         showPanel(PlayerPanelTab.Episodes)
                     }
                 }
+                Spacer(Modifier.width(8.dp))
+                MtiviClock()
             }
         }
 
@@ -2164,15 +2169,30 @@ internal fun PlaybackScreen(
             enter = androidx.compose.animation.fadeIn(),
             exit = androidx.compose.animation.fadeOut(),
         ) {
+            val liveChannels = LiveTvMemory.loadedChannels
+            val activeLive = LiveTvMemory.currentChannel
             Column(
                 Modifier.fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.94f))))
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.92f))))
                     .onSizeChanged { bottomControlsHeight = it.height }
                     .navigationBarsPadding().padding(
                         horizontal = if (remote) PlayerChromeStyle.TvEdge else PlayerChromeStyle.Edge, vertical = 14.dp,
                     ),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (isLive) {
+                    MtiviLiveInfoBar(
+                        channelName = activeLive?.name ?: playbackDisplayTitle(currentItem),
+                        category = activeLive?.category.orEmpty(),
+                        country = activeLive?.country.orEmpty(),
+                        hasDrawer = onSwitchChannel != null && liveChannels.isNotEmpty(),
+                        drawerOpen = channelDrawerOpen,
+                        onToggleDrawer = {
+                            chromeInteraction++
+                            channelDrawerOpen = !channelDrawerOpen
+                        },
+                    )
+                }
                 if (hadFrames && !isLive && !canSeek) {
                     Text("Seeking isn't available on this source.", color = Color.White.copy(alpha = .8f),
                         style = MaterialTheme.typography.labelMedium)
@@ -2203,7 +2223,7 @@ internal fun PlaybackScreen(
                 } else Modifier
                 Row(
                     actionRow.align(Alignment.CenterHorizontally).horizontalScroll(rememberScrollState())
-                        .padding(horizontal = if (remote) 8.dp else 0.dp, vertical = if (remote) 4.dp else 0.dp),
+                        .padding(horizontal = if (remote) 8.dp else 0.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -2216,12 +2236,24 @@ internal fun PlaybackScreen(
                         }
                     }
                     val action: @Composable (Int, String, () -> Unit) -> Unit = { icon, label, run ->
-                        if (remote) TvPlayerAction(icon, label, tvAction, onClick = run)
-                        else TextButton(onClick = run) {
-                            Icon(painterResource(icon), null, Modifier.size(21.dp), tint = Color.White)
-                            Spacer(Modifier.width(5.dp))
-                            Text(label, color = Color.White, maxLines = 1)
-                        }
+                        MtiviActionTile(
+                            icon = icon,
+                            label = label,
+                            modifier = if (remote) tvAction else Modifier,
+                            onClick = run,
+                        )
+                    }
+                    if (isLive && onSwitchChannel != null && liveChannels.isNotEmpty()) {
+                        MtiviActionTile(
+                            icon = R.drawable.ic_launcher_live,
+                            label = "Channels",
+                            highlighted = channelDrawerOpen,
+                            modifier = if (remote) tvAction else Modifier,
+                            onClick = {
+                                chromeInteraction++
+                                channelDrawerOpen = !channelDrawerOpen
+                            },
+                        )
                     }
                     if (!remote) action(R.drawable.ic_player_lock, "Lock") { controlsLocked = true }
                     action(R.drawable.ic_player_resize, "Resize") {
@@ -2234,6 +2266,24 @@ internal fun PlaybackScreen(
                     action(R.drawable.ic_player_tracks, "Tracks") { showPanel(PlayerPanelTab.Tracks) }
                 }
             }
+        }
+
+        // mtivi-style slide-in Live TV Channel Drawer
+        androidx.compose.animation.AnimatedVisibility(
+            visible = channelDrawerOpen && isLive && onSwitchChannel != null && LiveTvMemory.loadedChannels.isNotEmpty() && panelTab == null && !inPip,
+            modifier = Modifier.align(Alignment.CenterStart),
+            enter = androidx.compose.animation.slideInHorizontally { -it } + androidx.compose.animation.fadeIn(),
+            exit = androidx.compose.animation.slideOutHorizontally { -it } + androidx.compose.animation.fadeOut(),
+        ) {
+            MtiviLiveChannelDrawer(
+                channels = LiveTvMemory.loadedChannels,
+                currentUrl = LiveTvMemory.currentChannel?.url ?: currentItem.url,
+                onSelectChannel = { next ->
+                    channelDrawerOpen = false
+                    onSwitchChannel?.invoke(next)
+                },
+                onClose = { channelDrawerOpen = false },
+            )
         }
 
         if (!remote && controlsVisible && !controlsLocked && !finding && panelTab == null &&
