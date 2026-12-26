@@ -252,6 +252,9 @@ internal fun SettingsScreen(
                     }
                     ListItem(headlineContent = { Text("Version") },
                         supportingContent = { Text(version ?: "Unknown") })
+                    HorizontalDivider()
+                    ListItem(headlineContent = { Text("Developed by") },
+                        supportingContent = { Text("AIRYS IT") })
                 }
             }
         }

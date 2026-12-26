@@ -46,6 +46,14 @@ internal fun MultimediaCard(
     fallbackPoster: (suspend () -> ArtworkCandidate?)? = null,
     open: () -> Unit,
 ) {
+    val remote = usesTelevisionLayout()
+    var focused by remember { mutableStateOf(false) }
+    val showFocus = remote && focused
+    val scale by animateFloatAsState(
+        targetValue = if (showFocus) 1.05f else 1f,
+        animationSpec = tween(150),
+        label = "posterScale",
+    )
     val shape = RoundedCornerShape(12.dp)
     val titleLines = if (catalogCard) 1 else 2
     val placement = if (catalogCard) LocalCatalogTitlePlacement.current
@@ -55,18 +63,34 @@ internal fun MultimediaCard(
     Column(
         modifier
             .then(label)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = open),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Box(
             Modifier
                 .fillMaxWidth()
-                .mediaCardFocus(shape)
                 .clip(shape)
-                .background(VinodhamColors.SurfaceCard),
+                .background(VinodhamColors.SurfaceCard)
+                .border(
+                    width = if (showFocus) 3.dp else 1.dp,
+                    color = if (showFocus) VinodhamColors.Amber else VinodhamColors.Border,
+                    shape = shape,
+                ),
         ) {
             TmdbArtwork(poster, false, catalog, Modifier.fillMaxWidth().aspectRatio(PosterAspectRatio),
                 shimmer = true, headers = posterHeaders, refreshAlternatives = refreshPoster, lastResort = fallbackPoster)
+            if (showFocus) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .border(3.dp, VinodhamColors.Amber, shape),
+                )
+            }
             if (placement == CatalogTitlePlacement.Inside) Text(
                 title,
                 modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()
@@ -78,9 +102,9 @@ internal fun MultimediaCard(
                         ),
                     )
                     .padding(start = 10.dp, end = 10.dp, top = 28.dp, bottom = 8.dp),
-                color = VinodhamColors.TextPrimary,
+                color = if (showFocus) VinodhamColors.Amber else VinodhamColors.TextPrimary,
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = if (showFocus) FontWeight.Bold else FontWeight.SemiBold,
                 maxLines = titleLines,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -89,33 +113,12 @@ internal fun MultimediaCard(
             Text(
                 title,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
-                color = VinodhamColors.TextPrimary,
+                color = if (showFocus) VinodhamColors.Amber else VinodhamColors.TextPrimary,
                 style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.Medium,
+                fontWeight = if (showFocus) FontWeight.Bold else FontWeight.Medium,
                 maxLines = titleLines,
                 overflow = TextOverflow.Ellipsis,
             )
         }
     }
-}
-
-@Composable
-private fun Modifier.mediaCardFocus(shape: Shape): Modifier {
-    val remote = usesTelevisionLayout()
-    var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (remote && focused) 1.045f else 1f,
-        animationSpec = tween(150),
-        label = "posterScale",
-    )
-    return onFocusChanged { focused = it.isFocused }
-        .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-        }
-        .border(
-            width = if (remote && focused) 2.dp else 1.dp,
-            color = if (remote && focused) Color.White.copy(alpha = 0.92f) else VinodhamColors.Border,
-            shape = shape,
-        )
 }
