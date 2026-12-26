@@ -37,22 +37,34 @@ internal fun ProviderBrowseSection(
     viewAllFocus: FocusRequester? = null,
     cards: @Composable () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    val remote = usesTelevisionLayout()
+    val horizontalPad = if (remote) 24.dp else 16.dp
+    Column(verticalArrangement = Arrangement.spacedBy(if (remote) 10.dp else 8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = horizontalPad),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             val heading = Modifier.weight(1f)
             Box(
                 Modifier
-                    .width(3.dp)
+                    .width(3.5.dp)
                     .height(18.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(MaterialTheme.colorScheme.primary),
+                    .clip(RoundedCornerShape(50))
+                    .background(VinodhamColors.Crimson),
             )
-            Text(title, if (searchResults) heading.searchLabelStamp() else heading, style = MaterialTheme.typography.titleLarge,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                title,
+                if (searchResults) heading.searchLabelStamp() else heading,
+                style = if (remote) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                color = VinodhamColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             if (source == "CloudStream") CloudStreamBadge()
             else if (source != null) {
-                Text(source, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(source, style = MaterialTheme.typography.labelMedium, color = VinodhamColors.TextMuted)
             }
             if (shelfState != null) ShelfScrollControls(shelfState)
             if (expand != null) ShelfViewAll(expand, viewAllFocus)

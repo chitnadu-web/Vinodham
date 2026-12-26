@@ -7,6 +7,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -230,70 +231,31 @@ internal fun VinodhamBrowseScreen(
     }
     val showHero = heroActions != null && heroTitles.isNotEmpty()
 
+    val horizontalPad = if (remote) 24.dp else 16.dp
+
     LazyColumn(
-        Modifier.fillMaxSize().background(VinodhamColors.Background),
-        contentPadding = PaddingValues(bottom = if (remote) 28.dp else 96.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+        Modifier.fillMaxSize().background(Color.Transparent),
+        contentPadding = PaddingValues(top = if (remote) 4.dp else 8.dp, bottom = if (remote) 28.dp else 96.dp),
+        verticalArrangement = Arrangement.spacedBy(if (remote) 14.dp else 18.dp),
     ) {
         if (showHero && heroActions != null) {
             item(key = "hero") {
-                ProviderHero(heroTitles, artwork, catalog, remote, heroActions)
-            }
-        } else {
-            item(key = "heading") {
-                Column(
+                Box(
                     Modifier
                         .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(listOf(Color(0x28E50914), Color.Transparent)),
-                        )
-                        .padding(start = 16.dp, end = 16.dp, top = if (remote) 16.dp else 20.dp, bottom = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                        .padding(horizontal = horizontalPad)
+                        .clip(RoundedCornerShape(if (remote) 20.dp else 16.dp))
+                        .border(1.dp, VinodhamColors.Border, RoundedCornerShape(if (remote) 20.dp else 16.dp)),
                 ) {
-                    Text(
-                        area.label.uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.6.sp,
-                        color = VinodhamColors.AmberSoft,
-                    )
-                    Text(
-                        area.label,
-                        style = MaterialTheme.typography.headlineLarge,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = VinodhamColors.TextPrimary,
-                    )
-                }
-            }
-        }
-
-        if (showHero) {
-            item(key = "section-bar") {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = VinodhamColors.Crimson.copy(alpha = 0.22f),
-                        border = BorderStroke(1.dp, VinodhamColors.Crimson.copy(alpha = 0.5f)),
-                    ) {
-                        Text(
-                            area.label.uppercase(),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.2.sp,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                        )
-                    }
+                    ProviderHero(heroTitles, artwork, catalog, remote, heroActions)
                 }
             }
         }
 
         item(key = "languages") {
-            Box(Modifier.padding(horizontal = 16.dp)) { FilterRow("Language", languages, language) { picked = it } }
+            Box(Modifier.padding(horizontal = horizontalPad)) {
+                FilterRow("Language", languages, language) { picked = it }
+            }
         }
 
         item(key = "continue") { continueWatching() }
@@ -302,8 +264,8 @@ internal fun VinodhamBrowseScreen(
             ProviderBrowseSection(section.name) {
                 LazyRow(
                     Modifier.focusGroup(),
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(horizontal = horizontalPad),
+                    horizontalArrangement = Arrangement.spacedBy(if (remote) 14.dp else 12.dp),
                 ) {
                     items(section.titles, key = ProviderTitle::key) { title ->
                         ProviderPoster(title, artwork, catalog, catalogCard = true, tmdbKey = tmdbKey) { open(title) }

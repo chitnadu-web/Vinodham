@@ -46,7 +46,7 @@ internal fun MultimediaCard(
     fallbackPoster: (suspend () -> ArtworkCandidate?)? = null,
     open: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(12.dp)
     val titleLines = if (catalogCard) 1 else 2
     val placement = if (catalogCard) LocalCatalogTitlePlacement.current
         else if (overlay) CatalogTitlePlacement.Inside else CatalogTitlePlacement.Below
@@ -54,38 +54,47 @@ internal fun MultimediaCard(
         Modifier.semantics { contentDescription = title } else Modifier
     Column(
         modifier
-            .mediaCardFocus(shape)
-            .clip(shape)
-            .background(VinodhamColors.SurfaceCard)
             .then(label)
             .clickable(onClick = open),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Box {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .mediaCardFocus(shape)
+                .clip(shape)
+                .background(VinodhamColors.SurfaceCard),
+        ) {
             TmdbArtwork(poster, false, catalog, Modifier.fillMaxWidth().aspectRatio(PosterAspectRatio),
                 shimmer = true, headers = posterHeaders, refreshAlternatives = refreshPoster, lastResort = fallbackPoster)
             if (placement == CatalogTitlePlacement.Inside) Text(
                 title,
                 modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE60B0B0F))))
-                    .padding(start = 10.dp, end = 10.dp, top = 24.dp, bottom = 8.dp),
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Transparent,
+                            0.45f to Color(0x9909111B),
+                            1.0f to Color(0xF009111B),
+                        ),
+                    )
+                    .padding(start = 10.dp, end = 10.dp, top = 28.dp, bottom = 8.dp),
                 color = VinodhamColors.TextPrimary,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = titleLines,
                 overflow = TextOverflow.Ellipsis,
             )
         }
         if (placement == CatalogTitlePlacement.Below) {
-            Box(Modifier.fillMaxWidth().height(posterTitleSlotHeight(titleLines)).padding(horizontal = 9.dp, vertical = 6.dp)) {
-                Text(
-                    title,
-                    color = VinodhamColors.TextPrimary,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = titleLines,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            Text(
+                title,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                color = VinodhamColors.TextPrimary,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                maxLines = titleLines,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -106,8 +115,7 @@ private fun Modifier.mediaCardFocus(shape: Shape): Modifier {
         }
         .border(
             width = if (remote && focused) 2.dp else 1.dp,
-            color = if (remote && focused) VinodhamColors.AmberSoft else VinodhamColors.Border,
+            color = if (remote && focused) Color.White.copy(alpha = 0.92f) else VinodhamColors.Border,
             shape = shape,
         )
-        .padding(if (remote) 2.dp else 0.dp)
 }
