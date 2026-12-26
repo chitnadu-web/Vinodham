@@ -131,12 +131,172 @@ internal fun PinGate(content: @Composable () -> Unit) {
             },
     ) {
         AtlasBackdrop()
+        val pinHeader: @Composable () -> Unit = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Image(
+                    painter = painterResource(R.drawable.vinodham_logo),
+                    contentDescription = "Vinodham",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(if (remote) 64.dp else 52.dp),
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Vinodham",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = VinodhamColors.TextPrimary,
+                )
+                Spacer(Modifier.height(if (remote) 12.dp else 14.dp))
+                Text(
+                    "Enter access PIN",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = VinodhamColors.TextPrimary,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Enter your 6-digit PIN to watch",
+                    color = VinodhamColors.TextMuted,
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(if (remote) 16.dp else 18.dp))
+
+                // PIN indicator slots on 4dp grid.
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    repeat(6) { index ->
+                        val filled = index < pin.length
+                        val active = index == pin.length && !checking
+                        val dotColor by animateColorAsState(
+                            targetValue = when {
+                                filled -> VinodhamColors.Crimson
+                                active -> VinodhamColors.SurfaceElevated
+                                else -> VinodhamColors.Surface
+                            },
+                            animationSpec = tween(150),
+                            label = "pinSlotColor",
+                        )
+                        val borderColor by animateColorAsState(
+                            targetValue = when {
+                                filled -> VinodhamColors.Crimson
+                                active -> VinodhamColors.TextPrimary.copy(alpha = 0.45f)
+                                else -> VinodhamColors.Border
+                            },
+                            animationSpec = tween(150),
+                            label = "pinSlotBorder",
+                        )
+                        val size by animateDpAsState(
+                            targetValue = if (filled) 12.dp else 8.dp,
+                            animationSpec = tween(150),
+                            label = "pinSlotSize",
+                        )
+                        Box(
+                            Modifier
+                                .size(36.dp, 44.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(VinodhamColors.Surface)
+                                .border(1.dp, borderColor, RoundedCornerShape(8.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(Modifier.size(size).background(dotColor, CircleShape))
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                Box(Modifier.heightIn(min = 32.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    when {
+                        checking -> CircularProgressIndicator(
+                            Modifier.size(24.dp),
+                            color = VinodhamColors.TextPrimary,
+                            strokeWidth = 2.dp,
+                        )
+                        message.isNotBlank() -> Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.32f)),
+                        ) {
+                            Text(
+                                message,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        val keypad: @Composable () -> Unit = {
+            Column(Modifier.fillMaxWidth()) {
+                val rows = listOf(
+                    listOf("1", "2", "3"),
+                    listOf("4", "5", "6"),
+                    listOf("7", "8", "9"),
+                    listOf("⌫", "0", "OK"),
+                )
+                rows.forEachIndexed { rowIndex, row ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    ) {
+                        row.forEachIndexed { column, key ->
+                            val isOk = key == "OK"
+                            val isBack = key == "⌫"
+                            val ready = pin.length == 6
+                            val shape = RoundedCornerShape(8.dp)
+                            val bg = when {
+                                isOk && ready -> VinodhamColors.Crimson
+                                isOk -> VinodhamColors.SurfaceElevated
+                                isBack -> VinodhamColors.Surface
+                                else -> VinodhamColors.SurfaceElevated
+                            }
+                            val fg = when {
+                                isOk && ready -> Color.White
+                                isOk -> VinodhamColors.TextMuted
+                                isBack -> VinodhamColors.TextMuted
+                                else -> VinodhamColors.TextPrimary
+                            }
+                            val border = BorderStroke(1.dp, if (isOk && ready) VinodhamColors.Crimson else VinodhamColors.Border)
+                            val base = Modifier.weight(1f).height(48.dp)
+                            Surface(
+                                onClick = {
+                                    when (key) {
+                                        "⌫" -> pin = pin.dropLast(1)
+                                        "OK" -> submit()
+                                        else -> if (pin.length < 6) pin += key
+                                    }
+                                },
+                                enabled = !checking,
+                                shape = shape,
+                                color = bg,
+                                contentColor = fg,
+                                border = border,
+                                modifier = (if (rowIndex == 0 && column == 0) base.focusRequester(firstKey) else base)
+                                    .tvFocusHighlight(shape),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        key,
+                                        style = if (isOk) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         Column(
             Modifier
                 .safeDrawingPadding()
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 24.dp),
+                .padding(horizontal = 24.dp, vertical = if (remote) 16.dp else 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
@@ -144,163 +304,25 @@ internal fun PinGate(content: @Composable () -> Unit) {
                 shape = RoundedCornerShape(16.dp),
                 color = VinodhamColors.SurfaceCard,
                 border = BorderStroke(1.dp, VinodhamColors.Border),
-                modifier = Modifier.widthIn(max = if (remote) 420.dp else 360.dp).fillMaxWidth(),
+                modifier = Modifier.widthIn(max = if (remote) 700.dp else 360.dp).fillMaxWidth(),
             ) {
-                Column(
-                    Modifier.padding(horizontal = if (remote) 32.dp else 24.dp, vertical = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Image(
-                        painter = painterResource(R.drawable.vinodham_logo),
-                        contentDescription = "Vinodham",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.size(56.dp),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "Vinodham",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = VinodhamColors.TextPrimary,
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        "Enter access PIN",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = VinodhamColors.TextPrimary,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Enter your 6-digit PIN to watch",
-                        color = VinodhamColors.TextMuted,
-                        style = MaterialTheme.typography.bodyMedium,
-                        textAlign = TextAlign.Center,
-                    )
-                    Spacer(Modifier.height(20.dp))
-
-                    // PIN indicator slots on 4dp grid.
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        repeat(6) { index ->
-                            val filled = index < pin.length
-                            val active = index == pin.length && !checking
-                            val dotColor by animateColorAsState(
-                                targetValue = when {
-                                    filled -> VinodhamColors.Crimson
-                                    active -> VinodhamColors.SurfaceElevated
-                                    else -> VinodhamColors.Surface
-                                },
-                                animationSpec = tween(150),
-                                label = "pinSlotColor",
-                            )
-                            val borderColor by animateColorAsState(
-                                targetValue = when {
-                                    filled -> VinodhamColors.Crimson
-                                    active -> VinodhamColors.TextPrimary.copy(alpha = 0.45f)
-                                    else -> VinodhamColors.Border
-                                },
-                                animationSpec = tween(150),
-                                label = "pinSlotBorder",
-                            )
-                            val size by animateDpAsState(
-                                targetValue = if (filled) 12.dp else 8.dp,
-                                animationSpec = tween(150),
-                                label = "pinSlotSize",
-                            )
-                            Box(
-                                Modifier
-                                    .size(36.dp, 44.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(VinodhamColors.Surface)
-                                    .border(1.dp, borderColor, RoundedCornerShape(8.dp)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Box(Modifier.size(size).background(dotColor, CircleShape))
-                            }
-                        }
+                if (remote) {
+                    Row(
+                        Modifier.padding(horizontal = 32.dp, vertical = 24.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(32.dp),
+                    ) {
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { pinHeader() }
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { keypad() }
                     }
-
-                    Spacer(Modifier.height(12.dp))
-                    Box(Modifier.heightIn(min = 36.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        when {
-                            checking -> CircularProgressIndicator(
-                                Modifier.size(24.dp),
-                                color = VinodhamColors.TextPrimary,
-                                strokeWidth = 2.dp,
-                            )
-                            message.isNotBlank() -> Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.32f)),
-                            ) {
-                                Text(
-                                    message,
-                                    color = MaterialTheme.colorScheme.error,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(4.dp))
-                    val rows = listOf(
-                        listOf("1", "2", "3"),
-                        listOf("4", "5", "6"),
-                        listOf("7", "8", "9"),
-                        listOf("⌫", "0", "OK"),
-                    )
-                    rows.forEachIndexed { rowIndex, row ->
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        ) {
-                            row.forEachIndexed { column, key ->
-                                val isOk = key == "OK"
-                                val isBack = key == "⌫"
-                                val ready = pin.length == 6
-                                val shape = RoundedCornerShape(8.dp)
-                                val bg = when {
-                                    isOk && ready -> VinodhamColors.Crimson
-                                    isOk -> VinodhamColors.SurfaceElevated
-                                    isBack -> VinodhamColors.Surface
-                                    else -> VinodhamColors.SurfaceElevated
-                                }
-                                val fg = when {
-                                    isOk && ready -> Color.White
-                                    isOk -> VinodhamColors.TextMuted
-                                    isBack -> VinodhamColors.TextMuted
-                                    else -> VinodhamColors.TextPrimary
-                                }
-                                val border = BorderStroke(1.dp, if (isOk && ready) VinodhamColors.Crimson else VinodhamColors.Border)
-                                val base = Modifier.weight(1f).height(if (remote) 52.dp else 48.dp)
-                                Surface(
-                                    onClick = {
-                                        when (key) {
-                                            "⌫" -> pin = pin.dropLast(1)
-                                            "OK" -> submit()
-                                            else -> if (pin.length < 6) pin += key
-                                        }
-                                    },
-                                    enabled = !checking,
-                                    shape = shape,
-                                    color = bg,
-                                    contentColor = fg,
-                                    border = border,
-                                    modifier = (if (rowIndex == 0 && column == 0) base.focusRequester(firstKey) else base)
-                                        .tvFocusHighlight(shape),
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            key,
-                                            style = if (isOk) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
-                                            fontWeight = FontWeight.Medium,
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                } else {
+                    Column(
+                        Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        pinHeader()
+                        Spacer(Modifier.height(4.dp))
+                        keypad()
                     }
                 }
             }
