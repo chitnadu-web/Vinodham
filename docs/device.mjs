@@ -42,7 +42,7 @@ export function classifyDevice(agent, hints = {}) {
 export function releasePackages(release) {
   const packages = new Map();
   if (!release || release.draft) return packages;
-  const prefix = 'https://github.com/chitnadu-web/Vinodham/releases/download/';
+  const prefix = 'https://github.com/airys-it/Vinodham/releases/download/';
   for (const asset of Array.isArray(release.assets) ? release.assets : []) {
     if (asset.state !== 'uploaded' || !/\.apk$/i.test(asset.name ?? '')) continue;
     if (asset.browser_download_url !== prefix + encodeURIComponent(release.tag_name) + '/' + encodeURIComponent(asset.name)) continue;

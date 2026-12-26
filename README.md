@@ -7,7 +7,7 @@
 <p align="center">A native Live TV &amp; Movies streaming app for Android, Android TV, and Amazon Fire TV Stick, backed by a secure Supabase Admin Portal.</p>
 
 <p align="center">
-  <a href="https://github.com/chitnadu-web/Vinodham/releases">Releases</a> ·
+  <a href="https://github.com/airys-it/Vinodham/releases">Releases</a> ·
   <a href="#features">Features</a> ·
   <a href="#supported-devices--apks">Supported Devices</a> ·
   <a href="#admin-portal--supabase-backend">Admin Portal</a> ·
@@ -40,7 +40,7 @@ All users, countries, languages, playlists, CloudStream repositories, and app up
 
 ## Supported Devices & APKs
 
-Vinodham requires **Android 8.0 or later (API 26)** and ships two architecture-specific APKs on every release in [GitHub Releases](https://github.com/chitnadu-web/Vinodham/releases):
+Vinodham requires **Android 8.0 or later (API 26)** and ships two architecture-specific APKs on every release in [GitHub Releases](https://github.com/airys-it/Vinodham/releases):
 
 - **`Vinodham-64bit.apk`** (`arm64-v8a`) — Android phones, tablets, Google TV, and 64-bit Android TV devices.
 - **`Vinodham-32bit.apk`** (`armeabi-v7a`) — Amazon Fire TV Stick (including Fire TV Stick 4K 2nd Gen / Fire OS 8) and 32-bit Android TV devices.
