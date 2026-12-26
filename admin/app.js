@@ -1317,10 +1317,21 @@ function renderMovieCategoriesCard() {
 /* ============================================================================
  * TAB 3 — LIVE TV M3U PLAYLISTS
  * ============================================================================ */
+const M3U_STORAGE_BUCKET = "vin-m3u-playlists";
+const M3U_MAX_BYTES = 10 * 1024 * 1024;
+
+function extractM3uStoragePath(url) {
+  const prefix = `${SUPABASE_URL}/storage/v1/object/public/${M3U_STORAGE_BUCKET}/`;
+  if (typeof url === "string" && url.startsWith(prefix)) {
+    return decodeURIComponent(url.slice(prefix.length));
+  }
+  return null;
+}
+
 function renderPlaylistsTab() {
   const editP = ui.editPlaylistId ? data.playlists.find((p) => p.id === ui.editPlaylistId) : null;
   const nameIn = h("input", { value: editP?.name || "", placeholder: "e.g. India Telugu HD", required: true });
-  const urlIn = h("input", { type: "url", value: editP?.url || "", placeholder: "https://…/playlist.m3u8", required: true });
+  const urlIn = h("input", { type: "url", value: editP?.url || "", placeholder: "https://…/playlist.m3u8 (or upload a file below)", required: true });
   const countryIn = h("select", {},
     h("option", { value: "" }, "Global / Unassigned"),
     ...data.countries.map((c) => h("option", { value: c.name, selected: (editP?.country || "") === c.name }, c.name)),
@@ -1331,6 +1342,68 @@ function renderPlaylistsTab() {
   const catIn = h("input", { value: editP?.category || "Entertainment", placeholder: "e.g. Sports, News, Telugu", required: true });
   const descIn = h("input", { value: editP?.description || "", placeholder: "Optional description" });
   const enabledIn = h("input", { type: "checkbox", checked: editP ? !!editP.enabled : true });
+
+  const uploadStatusEl = h("div", { className: "muted mt-xs" }, "Optional: upload a local .m3u or .m3u8 file to host it on Supabase Storage.");
+  const fileIn = h("input", {
+    type: "file",
+    accept: ".m3u,.m3u8,audio/x-mpegurl,application/vnd.apple.mpegurl,text/plain",
+  });
+  fileIn.onchange = action(async () => {
+    const file = fileIn.files?.[0];
+    if (!file) return;
+    if (file.size > M3U_MAX_BYTES) {
+      toast("File is too large (max 10 MB).", "error");
+      fileIn.value = "";
+      return;
+    }
+    uploadStatusEl.textContent = `Validating "${file.name}"…`;
+    const text = await file.text();
+    const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const hasHeader = lines.some((l) => l.startsWith("#EXTM3U") || l.startsWith("#EXTINF"));
+    const streamCount = lines.filter((l) => /^https?:\/\//i.test(l)).length;
+    if (!hasHeader && streamCount === 0) {
+      uploadStatusEl.textContent = "Invalid M3U file — no #EXTM3U header or stream URLs found.";
+      toast("Selected file is not a valid M3U/M3U8 playlist.", "error");
+      fileIn.value = "";
+      return;
+    }
+
+    const ext = file.name.toLowerCase().endsWith(".m3u") ? "m3u" : "m3u8";
+    const baseName = file.name.replace(/\.(m3u8?|txt)$/i, "");
+    const safeSlug = baseName.replace(/[^a-z0-9_-]+/gi, "_").replace(/^_+|_+$/g, "").slice(0, 64) || "playlist";
+    const storagePath = `playlists/${Date.now()}_${safeSlug}.${ext}`;
+
+    uploadStatusEl.textContent = `Uploading "${file.name}" to Supabase Storage…`;
+    const { error: upErr } = await db.storage
+      .from(M3U_STORAGE_BUCKET)
+      .upload(storagePath, file, {
+        contentType: "application/vnd.apple.mpegurl",
+        cacheControl: "300",
+        upsert: false,
+      });
+    if (upErr) {
+      const hint = /bucket/i.test(upErr.message || "")
+        ? " Run supabase/migrations/011_vinodham_m3u_storage.sql in Supabase SQL Editor first."
+        : "";
+      uploadStatusEl.textContent = `Upload failed: ${upErr.message}.${hint}`;
+      toast(`Upload failed: ${upErr.message}.${hint}`, "error");
+      return;
+    }
+
+    const { data: pub } = db.storage.from(M3U_STORAGE_BUCKET).getPublicUrl(storagePath);
+    if (!pub?.publicUrl) {
+      uploadStatusEl.textContent = "Uploaded, but could not generate public URL.";
+      toast("Could not generate public URL for uploaded M3U.", "error");
+      return;
+    }
+    urlIn.value = pub.publicUrl;
+    if (!nameIn.value.trim()) {
+      nameIn.value = baseName.replace(/[_-]+/g, " ").trim();
+    }
+    uploadStatusEl.textContent = `Uploaded "${file.name}" (${streamCount} stream URL${streamCount === 1 ? "" : "s"} detected). Click ${editP ? "Update Playlist" : "Add Playlist"} to save.`;
+    await audit("playlist_file_upload", "storage.objects", storagePath, null, { filename: file.name, streams: streamCount });
+    toast(`Uploaded to Supabase Storage (${streamCount} streams). Click Save to attach it.`, "ok");
+  });
 
   async function testPlaylist(pl) {
     const res = await testUrlServerSide(pl.url, "m3u");
@@ -1389,11 +1462,18 @@ function renderPlaylistsTab() {
     h("div", { className: "card-head" },
       h("div", {},
         h("h2", {}, editP ? "Edit M3U Playlist" : "Add Live TV M3U / M3U8 Playlist"),
-        h("p", { className: "muted" }, "Completely separate from CloudStream repositories. Test URL validates M3U format server-side with SSRF protection."),
+        h("p", { className: "muted" }, "Paste an M3U URL or upload an .m3u / .m3u8 file directly to Supabase Storage. Test URL validates M3U format server-side."),
       ),
       editP ? h("button", { type: "button", className: "btn-ghost btn-sm", onclick: () => { ui.editPlaylistId = null; render(); } }, "Cancel Edit") : null,
     ),
     h("div", { className: "row" }, field("Playlist Name *", nameIn), field("M3U / M3U8 URL *", urlIn)),
+    h("div", { className: "row" },
+      h("div", { className: "field" },
+        h("label", {}, "Or Upload .m3u / .m3u8 File to Supabase"),
+        fileIn,
+        uploadStatusEl,
+      ),
+    ),
     h("div", { className: "row" }, field("Country", countryIn), field("Language", langIn), field("Category *", catIn)),
     h("div", { className: "row" }, field("Description", descIn)),
     h("div", { className: "actions actions-between" },
@@ -1420,6 +1500,7 @@ function renderPlaylistsTab() {
             : data.playlists.map((p) => h("tr", {},
                 h("td", {},
                   h("strong", {}, p.name),
+                  extractM3uStoragePath(p.url) ? h("span", { className: "badge ok ml-sm" }, "Supabase File") : null,
                   p.description ? h("div", { className: "muted" }, p.description) : null,
                   h("div", { className: "muted mono" }, p.url),
                 ),
@@ -1444,6 +1525,10 @@ function renderPlaylistsTab() {
                     className: "btn-sm btn-danger",
                     onclick: () => confirmDialog("Delete Playlist?", `Delete "${p.name}"?`, "Delete", async () => {
                       await run(db.from("vin_playlists").delete().eq("id", p.id));
+                      const storagePath = extractM3uStoragePath(p.url);
+                      if (storagePath) {
+                        await db.storage.from(M3U_STORAGE_BUCKET).remove([storagePath]).catch(() => {});
+                      }
                       await audit("playlist_delete", "vin_playlists", p.id, { name: p.name }, null);
                       await bumpCatalog();
                       await refreshAndRender("Playlist deleted.");

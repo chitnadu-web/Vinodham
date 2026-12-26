@@ -399,8 +399,10 @@ tr:hover td { background: rgba(255, 255, 255, 0.02); }
 .toast.error { border-color: var(--bad); color: #fecaca; }
 .toast.ok { border-color: var(--ok); }
 
+.mt-xs { margin-top: 6px; }
 .mt-sm { margin-top: 10px; }
 .mt-md { margin-top: 14px; }
+.ml-sm { margin-left: 8px; }
 .mb-md { margin-bottom: 16px; }
 .actions-end { justify-content: flex-end; }
 .actions-between { justify-content: space-between; }
