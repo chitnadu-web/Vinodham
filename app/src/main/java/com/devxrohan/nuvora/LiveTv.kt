@@ -635,16 +635,16 @@ internal fun LiveTvScreen(
     }
 
     val browseTotalCount = remember(
-        channelsRef, selectedCountryName, selectedCountry, isFavorites, isRecent, isSportsBrowse,
-        showLanguageBar, onlyCategories, only, favIds, recentIds,
+        mergedRef, selectedCountryName, selectedCountry, isSportsBrowse,
+        showLanguageBar, onlyCategories, only, favKey, recentKey,
     ) {
-        val base = channelsRef.items
+        val base = mergedRef.items
         when {
-            isFavorites -> base.count { ch ->
+            selectedCountryName == TAB_FAVORITES -> base.count { ch ->
                 LiveTvMemory.channelId(ch) in favIds || ch.alternates.any { LiveTvMemory.channelId(it) in favIds }
             }
-            isRecent -> {
-                val byId = HashMap<String, LiveChannel>(base.size)
+            selectedCountryName == TAB_RECENT -> {
+                val byId = HashMap<String, LiveChannel>(base.size * 2)
                 for (ch in base) {
                     byId[LiveTvMemory.channelId(ch)] = ch
                     for (alt in ch.alternates) byId[LiveTvMemory.channelId(alt)] = ch
