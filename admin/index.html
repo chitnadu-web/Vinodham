@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self'; connect-src 'self' https://nwktssfkyqtxgqmthpwe.supabase.co; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none';">
+  <title>Vinodham Admin Portal</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot" aria-hidden="true"></span>
+      <span class="brand-title">Vinodham</span>
+      <span class="brand-tag">Admin</span>
+    </div>
+    <nav id="tabs" class="tabs" aria-label="Primary navigation"></nav>
+    <div class="topbar-actions">
+      <button id="logs-btn" type="button" class="btn-ghost" hidden>Audit &amp; Health Logs</button>
+      <span id="admin-email" class="admin-email" hidden></span>
+      <button id="signout" type="button" class="btn-ghost" hidden>Sign out</button>
+    </div>
+  </header>
+
+  <main id="main" class="main"></main>
+  <div id="modal-root"></div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"
+          integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o"
+          crossorigin="anonymous"
+          referrerpolicy="no-referrer"></script>
+  <script src="./app.js" defer></script>
+</body>
+</html>

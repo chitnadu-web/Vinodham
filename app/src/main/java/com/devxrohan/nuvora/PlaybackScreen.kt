@@ -82,8 +82,10 @@ internal fun PlaybackScreen(
     onSourcePlayed: (StreamResult) -> Unit,
     retain: (PlaybackLaunch) -> Unit,
     sync: (MediaItem, String, Double, String) -> Unit,
+    onSwitchChannel: ((LiveChannel) -> Unit)? = null,
     onClose: (MediaItem, MediaEpisode?) -> Unit,
 ) {
+    var channelDrawerOpen by remember { mutableStateOf(false) }
     val view = LocalView.current
     val log = remember(launch) { PlaybackDiagnostics() }
     val diagnostics = log.takeIf { settings.playbackDiagnostics }
@@ -244,8 +246,9 @@ internal fun PlaybackScreen(
     var softwareRetry by remember(launch) { mutableStateOf(false) }
     var autoQualityCap by remember { mutableIntStateOf(adaptiveDeviceHeight) }
     var openedQualityCap by remember { mutableIntStateOf(adaptiveDeviceHeight) }
+    var openedQualityManual by remember { mutableStateOf(false) }
     val engineManifest by player.adaptiveInfo.collectAsState()
-    val qualityLadder = (engineManifest ?: activeManifestInfo.value)?.heights.orEmpty()
+    val qualityLadder = (engineManifest ?: activeManifestInfo.value)?.heights.orEmpty().takeIf { it.size > 1 }.orEmpty()
     var sameSourceRetries by remember { mutableIntStateOf(0) }
     var sessionReopens by remember { mutableIntStateOf(0) }
     var recovering by remember { mutableStateOf(false) }
@@ -454,6 +457,7 @@ internal fun PlaybackScreen(
         autoQualityCap = preferredAdaptiveHeight(adaptiveRecoveryCap, quality)
         val adaptiveMaxHeight = if (activeStream.appLocalMedia) Int.MAX_VALUE else qualityPick ?: autoQualityCap
         openedQualityCap = adaptiveMaxHeight
+        openedQualityManual = qualityPick != null
         val bufferPlan = if (live || useMedia3 || activeStream.appLocalMedia) null else networkBufferPlan(
             context = context,
             stream = activeStream,
@@ -469,7 +473,7 @@ internal fun PlaybackScreen(
             if (live) add(":adaptive-livedelay=$liveDelayMs")
             bufferPlan?.let { add(it.mediaOption) }
             if (adaptiveMaxHeight != adaptiveDeviceHeight) add(":adaptive-maxheight=$adaptiveMaxHeight")
-            if (qualityPick != null) add(":adaptive-logic=highest")
+            add(if (qualityPick != null) ":adaptive-logic=highest" else ":adaptive-logic=predictive")
             if (!useMedia3 && (!hardwareFirst || softwareRetry)) add(":codec=all")
             if (preferred.isNotEmpty()) add(":audio-language=${preferred.joinToString(",")}")
         }
@@ -530,6 +534,7 @@ internal fun PlaybackScreen(
                 formatMime = source.adaptiveMimeType(),
                 subtitlesOff = subtitleExplicitOff || !subtitlePicked && settings.subtitlesOff,
                 qualityCap = adaptiveMaxHeight,
+                manualQualityHeight = qualityPick,
                 audioLanguages = preferred,
                 metered = metered,
                 bufferMb = settings.bufferOverrideMb,
@@ -1491,7 +1496,7 @@ internal fun PlaybackScreen(
             resumeHintDismissed = true
         }
     }
-    val chromeHeld = panelTab != null || speedDialog || volumeDialogLevel != null || failure != null ||
+    val chromeHeld = panelTab != null || channelDrawerOpen || speedDialog || volumeDialogLevel != null || failure != null ||
         switchingEpisode || endedCardVisible || scrub != null || showResumeHint || accessibleNavigation
     LaunchedEffect(controlsVisible, state.state, chromeHeld, controlsLocked, chromeInteraction) {
         if (!controlsVisible || state.state != "playing" || chromeHeld) return@LaunchedEffect
@@ -1679,7 +1684,14 @@ internal fun PlaybackScreen(
         if (height == qualityPick || (height != null && height !in qualityLadder)) return
         qualityPick = height
         val cap = height ?: autoQualityCap
-        if (cap == openedQualityCap) return
+        val manual = height != null
+        // Media3 applies manual locks and Auto ABR live without restarting playback.
+        if (player.setVideoQuality(height, autoQualityCap)) {
+            openedQualityCap = cap
+            openedQualityManual = manual
+            return
+        }
+        if (cap == openedQualityCap && manual == openedQualityManual) return
         val latest = player.state.value
         val position = latest.position.takeIf { it > 0 } ?: resumeTargetMs
         command { openCurrentStream(startMs = position, keepPicture = true) }
@@ -1769,8 +1781,8 @@ internal fun PlaybackScreen(
             tvNextFocus.requestFocus()
         }
     }
-    LaunchedEffect(remote, controlsVisible, panelTab, endedCardVisible, inPip, failure, finding, showResumeHint, showPauseDetails) {
-        if (!remote || showResumeHint) return@LaunchedEffect
+    LaunchedEffect(remote, controlsVisible, panelTab, channelDrawerOpen, endedCardVisible, inPip, failure, finding, showResumeHint, showPauseDetails) {
+        if (!remote || showResumeHint || channelDrawerOpen) return@LaunchedEffect
         if (panelTab == null && !inPip) {
             if (showPauseDetails) {
                 playerFocus.requestFocus()
@@ -1789,6 +1801,7 @@ internal fun PlaybackScreen(
     BackHandler(enabled = !inPip) {
         val now = SystemClock.elapsedRealtime()
         when {
+            channelDrawerOpen -> channelDrawerOpen = false
             panelTab != null -> closePanel()
             finding -> close()
             volumeDialogLevel != null -> closeVolume()
@@ -1819,6 +1832,7 @@ internal fun PlaybackScreen(
                 }
             }
             .onPreviewKeyEvent { event ->
+                if (channelDrawerOpen) return@onPreviewKeyEvent false
                 if (showPauseDetails) {
                     if (event.key.activatesPlayerControl()) {
                         if (event.type == KeyEventType.KeyUp) togglePlayback()
@@ -1894,7 +1908,7 @@ internal fun PlaybackScreen(
                     } else false
                 }
             }
-            .focusable(remote && panelTab == null),
+            .focusable(remote && panelTab == null && !channelDrawerOpen),
     ) {
         AndroidView(factory = { player.view }, modifier = Modifier.fillMaxSize().background(PlayerDebugFlags.rendererBackdrop))
         heldSwitchFrame?.let { frame ->
@@ -2037,6 +2051,8 @@ internal fun PlaybackScreen(
                         showPanel(PlayerPanelTab.Episodes)
                     }
                 }
+                Spacer(Modifier.width(8.dp))
+                MtiviClock()
             }
         }
 
@@ -2159,20 +2175,41 @@ internal fun PlaybackScreen(
 
         // Bottom Controls
         androidx.compose.animation.AnimatedVisibility(
-            visible = panelTab == null && controlsVisible && !showPauseDetails && !controlsLocked && !endedCardVisible && failure == null,
+            visible = panelTab == null && controlsVisible && !channelDrawerOpen && !showPauseDetails && !controlsLocked && !endedCardVisible && failure == null,
             modifier = Modifier.align(Alignment.BottomCenter),
             enter = androidx.compose.animation.fadeIn(),
             exit = androidx.compose.animation.fadeOut(),
         ) {
+            val liveChannels = LiveTvMemory.loadedChannels
+            val activeLive = LiveTvMemory.currentChannel
             Column(
                 Modifier.fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.94f))))
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.92f))))
                     .onSizeChanged { bottomControlsHeight = it.height }
                     .navigationBarsPadding().padding(
                         horizontal = if (remote) PlayerChromeStyle.TvEdge else PlayerChromeStyle.Edge, vertical = 14.dp,
                     ),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (isLive) {
+                    MtiviLiveInfoBar(
+                        channelName = activeLive?.name ?: playbackDisplayTitle(currentItem),
+                        category = activeLive?.category.orEmpty(),
+                        country = activeLive?.country.orEmpty(),
+                        isPaused = state.state != "playing",
+                        onJumpToLive = {
+                            chromeInteraction++
+                            val window = LiveWindow.from(player.state.value, activeManifestInfo.value?.segmentMs)
+                            if (window != null) {
+                                seekLive(1f, toLive = true)
+                                if (player.state.value.state != "playing") command { player.play() }
+                            } else {
+                                command { openCurrentStream(0L, keepPicture = false) }
+                            }
+                            gestureStatus.show("Live")
+                        },
+                    )
+                }
                 if (hadFrames && !isLive && !canSeek) {
                     Text("Seeking isn't available on this source.", color = Color.White.copy(alpha = .8f),
                         style = MaterialTheme.typography.labelMedium)
@@ -2203,7 +2240,7 @@ internal fun PlaybackScreen(
                 } else Modifier
                 Row(
                     actionRow.align(Alignment.CenterHorizontally).horizontalScroll(rememberScrollState())
-                        .padding(horizontal = if (remote) 8.dp else 0.dp, vertical = if (remote) 4.dp else 0.dp),
+                        .padding(horizontal = if (remote) 8.dp else 0.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -2216,17 +2253,29 @@ internal fun PlaybackScreen(
                         }
                     }
                     val action: @Composable (Int, String, () -> Unit) -> Unit = { icon, label, run ->
-                        if (remote) TvPlayerAction(icon, label, tvAction, onClick = run)
-                        else TextButton(onClick = run) {
-                            Icon(painterResource(icon), null, Modifier.size(21.dp), tint = Color.White)
-                            Spacer(Modifier.width(5.dp))
-                            Text(label, color = Color.White, maxLines = 1)
-                        }
+                        MtiviActionTile(
+                            icon = icon,
+                            label = label,
+                            modifier = if (remote) tvAction else Modifier,
+                            onClick = run,
+                        )
                     }
-                    if (!remote) action(R.drawable.ic_player_lock, "Lock") { controlsLocked = true }
+                    if (isLive && onSwitchChannel != null && liveChannels.isNotEmpty()) {
+                        MtiviActionTile(
+                            icon = R.drawable.ic_launcher_live,
+                            label = "Channels",
+                            highlighted = channelDrawerOpen,
+                            modifier = if (remote) tvAction else Modifier,
+                            onClick = {
+                                chromeInteraction++
+                                channelDrawerOpen = !channelDrawerOpen
+                            },
+                        )
+                    }
                     action(R.drawable.ic_player_resize, "Resize") {
                         fitIndex = (fitIndex + 1) % ResizeMode.entries.size
                         val fit = ResizeMode.entries[fitIndex]
+                        settingsRepository.setResizeMode(fit)
                         command { player.setFit(fit.vlcFit) }
                         gestureStatus.show(fit.label)
                     }
@@ -2234,6 +2283,24 @@ internal fun PlaybackScreen(
                     action(R.drawable.ic_player_tracks, "Tracks") { showPanel(PlayerPanelTab.Tracks) }
                 }
             }
+        }
+
+        // mtivi-style slide-in Live TV Channel Drawer
+        androidx.compose.animation.AnimatedVisibility(
+            visible = channelDrawerOpen && isLive && onSwitchChannel != null && LiveTvMemory.loadedChannels.isNotEmpty() && panelTab == null && !inPip,
+            modifier = Modifier.align(Alignment.CenterStart),
+            enter = androidx.compose.animation.slideInHorizontally { -it } + androidx.compose.animation.fadeIn(),
+            exit = androidx.compose.animation.slideOutHorizontally { -it } + androidx.compose.animation.fadeOut(),
+        ) {
+            MtiviLiveChannelDrawer(
+                channels = LiveTvMemory.loadedChannels,
+                currentUrl = LiveTvMemory.currentChannel?.url ?: currentItem.url,
+                onSelectChannel = { next ->
+                    channelDrawerOpen = false
+                    onSwitchChannel?.invoke(next)
+                },
+                onClose = { channelDrawerOpen = false },
+            )
         }
 
         if (!remote && controlsVisible && !controlsLocked && !finding && panelTab == null &&
@@ -2277,7 +2344,8 @@ internal fun PlaybackScreen(
                 onPickQuality = { height ->
                     if (height == qualityPick) closePanel()
                     else {
-                        val reopen = (height ?: autoQualityCap) != openedQualityCap
+                        val reopen = !player.usesMedia3 &&
+                            ((height ?: autoQualityCap) != openedQualityCap || (height != null) != openedQualityManual)
                         closePanel(resumePlayback = !reopen)
                         pickQuality(height)
                     }

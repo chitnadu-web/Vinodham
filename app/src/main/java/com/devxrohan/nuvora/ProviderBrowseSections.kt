@@ -1,5 +1,6 @@
 package com.devxrohan.nuvora
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -7,15 +8,22 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,8 +32,11 @@ import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
 internal fun ProviderBrowseSection(
@@ -37,15 +48,34 @@ internal fun ProviderBrowseSection(
     viewAllFocus: FocusRequester? = null,
     cards: @Composable () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    val remote = usesTelevisionLayout()
+    val horizontalPad = if (remote) 24.dp else 16.dp
+    Column(verticalArrangement = Arrangement.spacedBy(if (remote) 10.dp else 8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = horizontalPad),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             val heading = Modifier.weight(1f)
-            Text(title, if (searchResults) heading.searchLabelStamp() else heading, style = MaterialTheme.typography.titleLarge,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Box(
+                Modifier
+                    .width(3.5.dp)
+                    .height(18.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(VinodhamColors.Crimson),
+            )
+            Text(
+                title,
+                if (searchResults) heading.searchLabelStamp() else heading,
+                style = if (remote) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                color = VinodhamColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             if (source == "CloudStream") CloudStreamBadge()
             else if (source != null) {
-                Text(source, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(source, style = MaterialTheme.typography.labelMedium, color = VinodhamColors.TextMuted)
             }
             if (shelfState != null) ShelfScrollControls(shelfState)
             if (expand != null) ShelfViewAll(expand, viewAllFocus)
@@ -73,15 +103,39 @@ internal fun <T> SearchResultShelf(
     itemKey: (T) -> String,
     state: LazyListState,
     firstFocus: androidx.compose.ui.focus.FocusRequester? = null,
+    hasMore: Boolean = false,
+    loadingMore: Boolean = false,
+    error: String? = null,
+    onLoadMore: (() -> Unit)? = null,
     card: @Composable (T, Modifier) -> Unit,
 ) {
     ProviderBrowseSection(title, source, searchResults = true) {
         if (usesTelevisionLayout()) {
             val posterWidth = televisionBrowseMetrics().posterWidth
+            val gridState = rememberLazyGridState()
+            if (onLoadMore != null) {
+                LaunchedEffect(gridState, results.size, hasMore, loadingMore, error) {
+                    snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+                        .distinctUntilChanged()
+                        .collect { lastVisible ->
+                            if (CloudStreamPagination.shouldPrefetchNextPage(
+                                    lastVisibleIndex = lastVisible,
+                                    totalItemsCount = results.size,
+                                    threshold = 8,
+                                    hasMore = hasMore,
+                                    loadingMore = loadingMore,
+                                    hasError = error != null,
+                                )
+                            ) {
+                                onLoadMore()
+                            }
+                        }
+                }
+            }
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(posterWidth),
                 modifier = Modifier.fillMaxWidth().heightIn(max = 390.dp).focusRestorer(),
-                state = rememberLazyGridState(),
+                state = gridState,
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -90,11 +144,78 @@ internal fun <T> SearchResultShelf(
                     val first = if (index == 0 && firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier
                     card(item, first)
                 }
+                if (loadingMore) {
+                    item(key = "search-grid-loading", span = { GridItemSpan(maxLineSpan) }) {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(Modifier.size(26.dp), color = VinodhamColors.Amber, strokeWidth = 2.5.dp)
+                        }
+                    }
+                } else if (error != null && hasMore && onLoadMore != null) {
+                    item(key = "search-grid-retry", span = { GridItemSpan(maxLineSpan) }) {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                            Button(
+                                onClick = onLoadMore,
+                                colors = ButtonDefaults.buttonColors(containerColor = VinodhamColors.Crimson, contentColor = Color.White),
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier.tvFocusHighlight(RoundedCornerShape(50)),
+                            ) {
+                                Text("Retry loading more", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
             }
-        } else LazyRow(Modifier.focusGroup(), state = state, contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            itemsIndexed(results, key = { _, item -> itemKey(item) }, contentType = { _, _ -> "search-poster" }) { index, item ->
-                card(item, Modifier.searchEntry(index))
+        } else {
+            if (onLoadMore != null) {
+                LaunchedEffect(state, results.size, hasMore, loadingMore, error) {
+                    snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+                        .distinctUntilChanged()
+                        .collect { lastVisible ->
+                            if (CloudStreamPagination.shouldPrefetchNextPage(
+                                    lastVisibleIndex = lastVisible,
+                                    totalItemsCount = results.size,
+                                    threshold = 4,
+                                    hasMore = hasMore,
+                                    loadingMore = loadingMore,
+                                    hasError = error != null,
+                                )
+                            ) {
+                                onLoadMore()
+                            }
+                        }
+                }
+            }
+            LazyRow(Modifier.focusGroup(), state = state, contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                itemsIndexed(results, key = { _, item -> itemKey(item) }, contentType = { _, _ -> "search-poster" }) { index, item ->
+                    card(item, Modifier.searchEntry(index))
+                }
+                if (loadingMore) {
+                    item(key = "search-row-loading") {
+                        Box(Modifier.width(72.dp).height(190.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(Modifier.size(24.dp), color = VinodhamColors.Amber, strokeWidth = 2.5.dp)
+                        }
+                    }
+                } else if (error != null && hasMore && onLoadMore != null) {
+                    item(key = "search-row-retry") {
+                        Surface(
+                            onClick = onLoadMore,
+                            shape = RoundedCornerShape(12.dp),
+                            color = VinodhamColors.SurfaceCard,
+                            border = BorderStroke(1.dp, VinodhamColors.Border),
+                            modifier = Modifier.width(110.dp).height(190.dp),
+                        ) {
+                            Column(
+                                Modifier.fillMaxSize().padding(8.dp),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Text("Retry", color = VinodhamColors.TextPrimary, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                Text("Load more", color = VinodhamColors.TextMuted, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
+                            }
+                        }
+                    }
+                }
             }
         }
     }

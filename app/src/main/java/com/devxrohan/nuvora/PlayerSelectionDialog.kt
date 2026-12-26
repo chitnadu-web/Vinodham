@@ -61,14 +61,19 @@ internal fun PlayerSelectionDialog(
     Dialog(onDismissRequest = { if (showSubtitleSettings) closeSettings() else onClose() },
         properties = DialogProperties(usePlatformDefaultWidth = false)) {
         if (showSubtitleSettings) {
-            Surface(Modifier.fillMaxWidth(.90f).widthIn(max = 620.dp), shape = MaterialTheme.shapes.extraLarge) {
+            Surface(
+                Modifier.fillMaxWidth(.90f).widthIn(max = 620.dp),
+                shape = MaterialTheme.shapes.extraLarge,
+                color = VinodhamColors.SurfaceCard,
+                border = androidx.compose.foundation.BorderStroke(1.dp, VinodhamColors.Border),
+            ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         PlayerIcon(R.drawable.ic_player_back, appStringResource(R.string.setup_previous),
                             modifier = Modifier.focusRequester(settingsBackFocus), onClick = ::closeSettings)
-                        Text(appStringResource(R.string.app_text_subtitle_settings), style = MaterialTheme.typography.titleLarge)
+                        Text(appStringResource(R.string.app_text_subtitle_settings), style = MaterialTheme.typography.titleLarge, color = VinodhamColors.TextPrimary)
                     }
-                    HorizontalDivider()
+                    HorizontalDivider(color = VinodhamColors.Border)
                     subtitleSettings(Modifier.fillMaxWidth().heightIn(max = if (remote) 340.dp else 220.dp))
                 }
             }
@@ -80,9 +85,14 @@ internal fun PlayerSelectionDialog(
             }
             return@Dialog
         }
-        Surface(Modifier.fillMaxWidth(.90f).widthIn(max = 960.dp), shape = MaterialTheme.shapes.extraLarge) {
+        Surface(
+            Modifier.fillMaxWidth(.90f).widthIn(max = 960.dp),
+            shape = MaterialTheme.shapes.extraLarge,
+            color = VinodhamColors.SurfaceCard,
+            border = androidx.compose.foundation.BorderStroke(1.dp, VinodhamColors.Border),
+        ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(appStringResource(if (sourcesMode) R.string.ui_player_source_title else R.string.ui_player_tracks_title), style = MaterialTheme.typography.titleLarge)
+                Text(appStringResource(if (sourcesMode) R.string.ui_player_source_title else R.string.ui_player_tracks_title), style = MaterialTheme.typography.titleLarge, color = VinodhamColors.TextPrimary)
                 Row(Modifier.fillMaxWidth().heightIn(min = 104.dp, max = if (remote) 290.dp else 210.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Column(Modifier.weight(1f)) {

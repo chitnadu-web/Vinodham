@@ -227,25 +227,17 @@ class MainActivity : com.lagradost.cloudstream3.MainActivity() {
                         }
                         launch { check("Stremio add-ons") { addons.refreshAll(onFailure = ::logFailure) } }
                     }
-                    if (updatedExtensions.isNotEmpty()) {
-                        val names = updatedExtensions.distinct()
-                        updatedExtensions = emptyList()
-                        notices.show("${context.getString(R.string.update_extensions_title)}: ${names.joinToString()}")
-                        notifyExtensionUpdates(names)
-                    }
+                    // Updates are silent: source names are never shown to users.
+                    if (updatedExtensions.isNotEmpty()) updatedExtensions = emptyList()
                 }
                 NuvoraTheme {
-                    if (preferences.setupComplete) {
+                    PinGate {
                         val discoveryCache = remember { ExploreDiscoveryCache() }
                         CompositionLocalProvider(LocalExploreDiscoveryCache provides discoveryCache) {
                             NuvoraApp(preferences, repository, catalog, anime, library, providers, history, addons, downloads,
                                 nuvio, nuvioRuntime, tracking, searchHistory, subtitleSearch, playbackPip,
                                 downloadRequests.collectAsState().value, extensionUpdateRequests.collectAsState().value,
                                 ::notifyExtensionUpdates, { playbackActive = it })
-                        }
-                    } else {
-                        FirstRunSetup(preferences, repository) {
-                            requestUpdatePermission(openSettingsIfAlreadyAsked = true)
                         }
                     }
                     val manuallyRequested by appUpdateRequested.collectAsState()
@@ -304,6 +296,8 @@ internal enum class Destination(val label: Int, val icon: Int? = null) {
     Nuvio(R.string.nuvora_nuvio_plugins),
     Accounts(R.string.nuvora_accounts),
     Player(R.string.nuvora_player),
+    Launcher(R.string.nuvora_home, R.drawable.ic_nav_home),
+    LiveTv(R.string.nuvora_home),
 }
 
 @Composable
@@ -323,8 +317,14 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
     val homePage = if (catalogHome) Destination.Explore else Destination.Home
     var sourcePickerOpen by remember { mutableStateOf(false) }
     var sourcePickerSession by remember { mutableIntStateOf(0) }
-    var page by rememberSaveable { mutableStateOf(if (catalogHome) homePage else if (settings.startScreen == StartScreen.Library) Destination.Watchlist
-        else Destination.valueOf(settings.startScreen.name)) }
+    var page by rememberSaveable { mutableStateOf(Destination.LiveTv) }
+    val startupContext = LocalContext.current
+    var startupUpdate by remember { mutableStateOf<VinodhamUpdateInfo?>(null) }
+    LaunchedEffect(Unit) {
+        VinodhamAccess.refresh(startupContext)
+        startupUpdate = runCatching { VinodhamUpdate.check(startupContext) }.getOrNull()
+    }
+    startupUpdate?.let { VinodhamUpdateDialog(it) { startupUpdate = null } }
     var selected by remember { mutableStateOf<TmdbTitle?>(null) }
     val trackerSessions by tracking.sessions.collectAsState()
     val traktRevision by tracking.traktSessionRevision.collectAsState()
@@ -352,6 +352,29 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
     val providerCatalog = remember(providers) { providers.catalog() }
     val providerRecovery = rememberStartupRecovery(providers, StartupJob.Providers, enabled = selected != null) {
         providers.restore()
+    }
+    val appContext = LocalContext.current
+    val assignedRepositories = VinodhamAccess.catalog.repos.groupBy { it.url }
+        .mapValues { (_, rows) -> rows.flatMap { it.plugins.keys }.toSet() }
+    val signedIn = VinodhamAccess.signedIn
+    LaunchedEffect(providers, assignedRepositories, signedIn) {
+        // Signed out means the catalog is empty only until the next PIN, so keep what is installed.
+        if (!signedIn) return@LaunchedEffect
+        VinodhamAccess.contentStatus = if (assignedRepositories.isEmpty()) "" else "Setting up your movies and series…"
+        try {
+            val failures = providers.syncAssignedRepositories(assignedRepositories)
+            failures.forEach { android.util.Log.w("Vinodham", it) }
+            VinodhamAccess.reportProviders(
+                appContext,
+                providers.installed.value.map { it.metadata.internalName to it.metadata.name },
+            )
+            VinodhamAccess.contentStatus = if (failures.isEmpty()) "" else "Some content could not be set up. It will be retried."
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            android.util.Log.w("Vinodham", "Content setup failed", failure)
+            VinodhamAccess.contentStatus = "Could not set up movies and series."
+        }
     }
     val downloadRecovery = rememberStartupRecovery(downloads, StartupJob.Downloads) {
         downloads.recover()
@@ -575,6 +598,61 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
             library.setBookmarked(title.watchlistItem(), !saved)
         },
     )
+    fun playChannel(channel: LiveChannel) {
+        LiveTvMemory.recordPlayed(startupContext, channel)
+        val all = listOf(channel) + channel.alternates
+        val directStreams = all.filter { it.title == null }.mapIndexed { idx, ch ->
+            val label = ch.source.ifBlank { "Server ${idx + 1}" }
+            StreamResult(ch.url, "Server ${idx + 1} · $label", ch.name, headers = ch.headers)
+        }
+        val cloudTitles = all.mapNotNull { it.title }
+        if (directStreams.isNotEmpty()) {
+            val item = MediaItem(
+                channel.name, channel.url, channel.logo,
+                kind = MediaKind.livestream, provider = channel.source, headers = channel.headers,
+            )
+            val extraSources: (suspend () -> List<StreamResult>)? = if (cloudTitles.isEmpty()) null else {
+                {
+                    cloudTitles.flatMap { ct ->
+                        runCatching { playProviderTitle(ct, null)?.candidates.orEmpty() }.getOrDefault(emptyList())
+                    }
+                }
+            }
+            launchPlayback(
+                PlaybackLaunch(
+                    item = item,
+                    stream = directStreams.first(),
+                    candidates = directStreams,
+                    skipFindingScreen = true,
+                    additionalSources = extraSources,
+                    autoLoadAdditionalSources = cloudTitles.isNotEmpty(),
+                ),
+            )
+        } else {
+            val primary = cloudTitles.first()
+            val item = primary.watchlistItem().copy(
+                title = channel.name,
+                kind = MediaKind.livestream,
+                posterUrl = channel.logo.ifBlank { primary.poster.orEmpty() },
+            )
+            val extras = cloudTitles.drop(1)
+            quickPlayFrom(item, returnToDetail = null) {
+                val base = playProviderTitle(primary, null)?.copy(skipFindingScreen = true) ?: return@quickPlayFrom null
+                if (extras.isEmpty()) base else {
+                    val more = extras.flatMap { ct ->
+                        runCatching { playProviderTitle(ct, null)?.candidates.orEmpty() }.getOrDefault(emptyList())
+                    }
+                    base.copy(candidates = (base.candidates + more).distinctBy { it.url })
+                }
+            }
+        }
+    }
+    fun switchChannel(channel: LiveChannel) {
+        // Clear current playback first so launchPlayback/quickPlayFrom don't ignore the channel switch.
+        playing = null
+        pendingPlayback = null
+        playChannel(channel)
+    }
     val tmdbHero = HeroActions<TmdbTitle>(
         open = { openCatalogDetails(it) },
         play = { title ->
@@ -834,6 +912,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
         }
     }
     var playbackInstance by remember { mutableIntStateOf(0) }
+    var liveFocusReturnTick by remember { mutableIntStateOf(0) }
     val currentVideo = playing
     val playerOpening = currentVideo != null || pendingPlayback?.chooseSource == false || checkingResume != null
     SideEffect { setPlaybackActive(playerOpening) }
@@ -956,6 +1035,10 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                             catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                             catch (_: Exception) { }
                         }
+                    },
+                    onSwitchChannel = { next ->
+                        playbackInstance++
+                        switchChannel(next)
                     }) { lastItem, lastEpisode ->
                     val finished = currentVideo.copy(item = lastItem, initialEpisode = lastEpisode)
                     val returnToDetail = playbackReturnToDetail
@@ -985,6 +1068,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                     }
                     playbackReturnItem = null
                     playbackReturnToDetail = null
+                    if (page == Destination.LiveTv) liveFocusReturnTick++
                     playing = null
                 }
             }
@@ -997,9 +1081,9 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
     val catalogPreview = BuildConfig.CATALOG_PREVIEW
     val previewEnabled = catalogPreview.isNotEmpty()
     val navigationPage = if (previewEnabled && page == Destination.Explore) Destination.Home else page
-    val primary = Destination.entries.filterNot {
-        it in subpages || television && it == Destination.Downloads || previewEnabled && it == Destination.Explore
-    }
+    val primary = listOf(Destination.Launcher, Destination.Search, Destination.Settings)
+    val fullScreen = page == Destination.Launcher
+    val showSeries = false
     var searchFromHome by rememberSaveable { mutableStateOf(false) }
     var searchFocusRequest by remember { mutableIntStateOf(0) }
     var focusHomeSearchButton by remember { mutableStateOf(false) }
@@ -1011,8 +1095,8 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
     }
     BackHandler(subpage) { page = Destination.Settings }
     BackHandler(page == Destination.Search && searchFromHome, onBack = ::returnToHomeFromSearch)
-    BackHandler(page != homePage && !subpage && !(page == Destination.Search && searchFromHome)) {
-        page = homePage
+    BackHandler(page != Destination.LiveTv && !subpage && !(page == Destination.Search && searchFromHome)) {
+        page = Destination.LiveTv
     }
     val tvDetailsOpen = television &&
         (selected != null || providerTitle != null || addonTitle != null)
@@ -1049,53 +1133,29 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
         val contentFocus = remember { FocusRequester() }
         val railFocus = remember { FocusRequester() }
         val bannerFocus = remember { FocusRequester() }
-        Scaffold(
-            containerColor = MaterialTheme.colorScheme.background,
-            contentWindowInsets = ScaffoldDefaults.contentWindowInsets.exclude(WindowInsets.statusBars),
-            snackbarHost = { AppNoticeOverlay(notices, wide) },
-            bottomBar = {
-                if (!wide) CompactNavigation(primary, navigationPage, pick)
-            },
-        ) { insets ->
-            Row(Modifier.fillMaxSize().padding(insets)) {
-                if (wide) {
-                    val railSelection = if (subpage) Destination.Settings else navigationPage
-                    if (television) {
-                        AppSidebar(primary, railSelection, railFocus, enterContent = {
-                            val bannerPage = page == Destination.Home || page == Destination.Explore
-                            val enteredBanner = bannerPage && runCatching { bannerFocus.requestFocus() }.getOrDefault(false)
-                            enteredBanner || contentFocus.requestFocus()
-                        }, open = pick)
-                    } else {
-                        NavigationRail {
-                            primary.forEach { destination ->
-                                NavigationRailItem(railSelection == destination, { pick(destination) },
-                                    icon = { DestinationIcon(destination) },
-                                    label = { Text(appStringResource(destination.label)) })
-                            }
-                        }
+        Box(Modifier.fillMaxSize()) {
+            AtlasBackdrop()
+            Scaffold(
+                containerColor = Color.Transparent,
+                contentWindowInsets = ScaffoldDefaults.contentWindowInsets.exclude(WindowInsets.statusBars),
+                snackbarHost = { AppNoticeOverlay(notices, wide) },
+            ) { insets ->
+                val showAtlasBar = !subpage && page != Destination.Launcher
+                Column(Modifier.fillMaxSize().padding(insets)) {
+                    if (showAtlasBar) {
+                        AtlasTopBar(
+                            current = page,
+                            onSelect = pick,
+                            onSwitchPin = { VinodhamAccess.signOut(startupContext) },
+                        )
                     }
-                }
-                val contentArea = if (television) {
-                    Modifier.focusRequester(contentFocus)
-                        .focusProperties {
-                            onExit = {
-                                if (requestedFocusDirection == FocusDirection.Left && railFocus.requestFocus()) {
-                                    cancelFocusChange()
-                                }
-                            }
-                        }
-                        .focusRestorer().focusGroup()
-                        .padding(end = 18.dp, top = 12.dp, bottom = 8.dp)
-                } else Modifier
-                Column(Modifier.weight(1f).fillMaxHeight().then(contentArea)) {
                     StartupRecoveryBanner(StartupJob.Providers, providerRecovery)
                     StartupRecoveryBanner(StartupJob.Downloads, downloadRecovery)
                     val route = if (page == Destination.Search && searchFromHome) "provider-search" else page.name
                     val ownHeader = page in setOf(Destination.Home, Destination.Explore)
-                    val showTitle = page !in setOf(Destination.Home, Destination.Explore, Destination.Search,
-                        Destination.CloudStream, Destination.Stremio, Destination.Nuvio)
-                    val inset = if (!ownHeader && !showTitle) Modifier.statusBarsPadding() else Modifier
+                    val showTitle = !showAtlasBar && page !in setOf(Destination.Home, Destination.Explore, Destination.Search,
+                        Destination.CloudStream, Destination.Stremio, Destination.Nuvio, Destination.Launcher, Destination.LiveTv)
+                    val inset = if (!showAtlasBar && !ownHeader && !showTitle) Modifier.statusBarsPadding() else Modifier
                     val continueWatching: (@Composable () -> Unit)? =
                         if (pickerPreview && page == Destination.Explore && settings.recordHistory && watching.isNotEmpty()) {
                             {
@@ -1117,7 +1177,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                         Column(Modifier.weight(1f).fillMaxWidth().then(entrance).then(inset)) {
                             if (showTitle) TopAppBar(
                                 title = { Text(appStringResource(page.label)) },
-                                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                             )
                             if (catalogPreview == "tabs" && page in setOf(Destination.Home, Destination.Explore)) {
                                 PreviewCatalogChips(settings.exploreMode.takeIf { page == Destination.Explore },
@@ -1127,7 +1187,22 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                                 PreviewCatalogChips(pick = openPreviewCatalog)
                             }
                             when (page) {
-                                Destination.Home, Destination.Search -> routeState.SaveableStateProvider(route) {
+                                Destination.Home -> routeState.SaveableStateProvider(if (showSeries) "series" else "movies") {
+                                    val area = if (showSeries) ContentArea.Series else ContentArea.Movies
+                                    val recent = if (!settings.recordHistory) emptyList() else watching.filter {
+                                        it.item.source == "cloudstream" &&
+                                            ContentArea.of(it.item.kind, it.item.syncData["providerContentType"]) == area
+                                    }.take(30)
+                                    VinodhamBrowseScreen(area, providers, providerCatalog, catalog, settings.tmdbKey,
+                                        heroActions = providerHero,
+                                        continueWatching = {
+                                            if (recent.isNotEmpty()) CatalogContinueWatchingShelf(recent, catalog, ::resumeHistory,
+                                                remove = { history.remove(it.item.url) },
+                                                info = { openSaved(it.parentItem()) },
+                                                clear = history::clearProgress)
+                                        }) { title -> providerTitle = title }
+                                }
+                                Destination.Search -> routeState.SaveableStateProvider(route) {
                                     ProviderBrowseScreen(providers, providerCatalog, artwork = catalog, tmdbKey = settings.tmdbKey,
                                         search = page == Destination.Search,
                                         remote = television, searchHistory = searchHistory,
@@ -1153,8 +1228,8 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                                         preferredLanguages = settings.providerLanguages,
                                         preferredMediaFilters = settings.setupMediaFilters,
                                         onWatchInfo = { openSaved(it.parentItem()) },
-                                        openProviders = { pick(Destination.CloudStream) },
-                                        openDownloads = { pick(Destination.Downloads) },
+                                        openProviders = {},
+                                        openDownloads = {},
                                         addons = addons.takeIf { installedAddons.any { it.enabled } },
                                         nuvioKey = settings.nuvioTmdbKey.takeIf { key ->
                                             hasTmdbCatalog(key) && nuvioRepos.any { repo -> repo.scrapers.any { it.android && it.enabled } }
@@ -1172,6 +1247,7 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                                             addonTitle = null
                                             openCatalogDetails(title, nuvioOnly = true)
                                         },
+                                        playChannel = ::playChannel,
                                     ) { title ->
                                         if (page == Destination.Search) {
                                             openCatalogDetails(null)
@@ -1199,6 +1275,10 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                                                 pickMode = repository::setExploreMode, heroActions = addonHero) { addonTitle = it }
                                         }
                                     }
+                                }
+                                Destination.Launcher -> VinodhamLauncher(openLive = { page = Destination.LiveTv }, openMovies = { page = Destination.Home }, openSettings = { page = Destination.Settings })
+                                Destination.LiveTv -> routeState.SaveableStateProvider(page.name) {
+                                    LiveTvScreen(providers, providerCatalog, liveFocusReturnTick, ::playChannel)
                                 }
                                 Destination.Downloads -> routeState.SaveableStateProvider(page.name) {
                                     DownloadsPanel(downloads, catalog) { item, stream -> launchPlayback(PlaybackLaunch(item, stream, skipFindingScreen = true)) }
@@ -1370,26 +1450,41 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
 private fun CompactNavigation(destinations: List<Destination>, page: Destination, pick: (Destination) -> Unit) {
     val inset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val shape = RoundedCornerShape(32.dp)
-    Box(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = maxOf(12.dp, inset - 8.dp)),
+    val colors = MaterialTheme.colorScheme
+    Box(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = maxOf(12.dp, inset - 6.dp)),
         contentAlignment = Alignment.Center) {
-        Surface(Modifier.widthIn(max = 420.dp).fillMaxWidth().height(64.dp), shape = shape,
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f)) {
-            Row(Modifier.fillMaxSize()) {
+        Surface(
+            Modifier.widthIn(max = 420.dp).fillMaxWidth().height(64.dp),
+            shape = shape,
+            color = VinodhamColors.SurfaceCard.copy(alpha = 0.94f),
+            border = androidx.compose.foundation.BorderStroke(1.dp, VinodhamColors.Border),
+            shadowElevation = 12.dp,
+        ) {
+            Row(Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 destinations.forEach { destination ->
                     val selected = destination == page
                     var focused by remember { mutableStateOf(false) }
                     val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
                     val cell = RoundedCornerShape(26.dp)
                     val label = appStringResource(destination.label)
-                    val color = MaterialTheme.colorScheme
                     Box(
                         Modifier.weight(1f).fillMaxHeight().clip(cell)
+                            .background(if (selected) colors.primary.copy(alpha = 0.18f) else Color.Transparent)
                             .onFocusChanged { focused = it.isFocused }
-                            .border(2.dp, if (focused && keyboard) color.onSurface else Color.Transparent, cell)
+                            .border(2.dp, if (focused && keyboard) VinodhamColors.AmberSoft else Color.Transparent, cell)
                             .selectable(selected, role = Role.Tab, onClick = { pick(destination) }),
                         contentAlignment = Alignment.Center,
                     ) {
-                        DestinationIcon(destination, label, if (selected) color.primary else color.onSurfaceVariant)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            DestinationIcon(destination, label, if (selected) Color.White else colors.onSurfaceVariant)
+                            if (selected) {
+                                Box(Modifier.size(width = 16.dp, height = 3.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(colors.primary))
+                            }
+                        }
                     }
                 }
             }

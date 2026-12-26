@@ -7,10 +7,10 @@ internal object PlayerChromeStyle {
     val Edge = 16.dp
     val TvEdge = 48.dp
     val FocusWidth = 2.dp
-    val FocusFill = Color(0x26FFFFFF)
-    val Foreground = Color(0xF2FFFFFF)
-    val Track = Color(0x55FFFFFF)
-    val Buffered = Color(0x80FFFFFF)
-    val Boost = Color(0xFFF57C00)
+    val FocusFill = VinodhamColors.Crimson.copy(alpha = 0.24f)
+    val Foreground = VinodhamColors.TextPrimary
+    val Track = Color(0x40FFFFFF)
+    val Buffered = VinodhamColors.AmberSoft.copy(alpha = 0.55f)
+    val Boost = VinodhamColors.Amber
     const val MotionMs = 160
 }

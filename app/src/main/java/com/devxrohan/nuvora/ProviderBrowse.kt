@@ -37,9 +37,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 
 @Composable
@@ -75,6 +77,7 @@ internal fun ProviderBrowseScreen(
     nuvioBadge: Pair<String, String?>? = null,
     openAddon: (AddonMedia) -> Unit,
     openNuvio: (TmdbTitle) -> Unit,
+    playChannel: (LiveChannel) -> Unit,
     openTitle: (ProviderTitle) -> Unit,
 ) {
     val previewPicker = LocalPreviewCatalogPicker.current
@@ -136,6 +139,16 @@ internal fun ProviderBrowseScreen(
     val recents = if (search && (showSuggestions || term.isEmpty()))
         matchingSearchHistory(recent, typed, if (typed.isEmpty()) 10 else 4) else emptyList()
     val suggestions = catalogTitleSuggestions(artwork, tmdbKey, typed, foreground && search && showSuggestions)
+    val playlists = VinodhamAccess.catalog.playlists
+    // Playlist channels aren't part of any plugin, so they're matched separately. Null while the lists load.
+    val channelMatches by produceState<List<LiveChannel>?>(emptyList(), search, term, playlists) {
+        value = emptyList()
+        if (!search || homeSearchOnly || term.length < 2 || playlists.isEmpty()) return@produceState
+        value = null
+        val channels = LiveTv.load(playlists).channels
+        value = withContext(Dispatchers.Default) { channels.matching(term).take(100) }
+    }
+    val foundChannels = channelMatches.orEmpty()
 
     fun submit(text: String) {
         val normalized = text.trim()
@@ -194,8 +207,63 @@ internal fun ProviderBrowseScreen(
         }
         lastRefresh = retry
     }
+    val searchScope = rememberCoroutineScope()
+    val searchPages = remember(term, selectedFilter, retry, chosenProviders, scopedProvider) {
+        mutableStateMapOf<String, CloudStreamPagination.SectionState>()
+    }
+    var searchSession by remember { mutableIntStateOf(0) }
+
+    fun loadMoreSearch(section: ProviderSection) {
+        val current = CloudStreamPagination.syncCursors(searchPages[section.id], section)
+        if (current.loadingMore || !current.hasMore) return
+        val activeCursors = current.cursors.filter(CloudStreamPagination.SourceCursor::canLoadMore)
+        if (activeCursors.isEmpty()) return
+
+        val expectedSession = searchSession
+        val queryTerm = term
+        val activeFilter = selectedFilter
+        searchPages[section.id] = current.copy(loadingMore = true, error = null)
+        val baseKeys = section.titles.mapTo(HashSet()) { it.key }
+        searchScope.launch {
+            var nextState = searchPages[section.id] ?: current.copy(loadingMore = true, error = null)
+            var lastError: String? = null
+            var anySucceeded = false
+            for (cursor in activeCursors) {
+                try {
+                    val reply = catalog.searchPage(
+                        provider = cursor.source.provider,
+                        query = queryTerm,
+                        page = cursor.nextPage,
+                    )
+                    if (searchSession != expectedSession) return@launch
+                    val filteredTitles = reply.titles.filter { activeFilter.accepts(it.kind, it.contentType) }
+                    val (updated, _) = CloudStreamPagination.applyPageResult(
+                        state = nextState,
+                        sourceKey = cursor.source.key,
+                        existingKeys = baseKeys,
+                        fetched = filteredTitles,
+                        reportedHasNext = reply.hasNext,
+                    )
+                    nextState = updated
+                    anySucceeded = true
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    lastError = providerFailureMessage(failure)
+                }
+            }
+            if (searchSession != expectedSession) return@launch
+            searchPages[section.id] = nextState.copy(
+                loadingMore = false,
+                error = if (anySucceeded) null else (lastError ?: "Couldn't load more results"),
+            )
+        }
+    }
+
     LaunchedEffect(catalog, providers, scopedProvider, chosenProviders, term, search, retry, selectedFilter, addons, nuvioKey, ready) {
         if (!search || !ready) return@LaunchedEffect
+        searchSession++
+        searchPages.clear()
         providerResults = RankedProviderSearch(emptyList(), emptyList())
         extraRows = emptyList()
         searchIssues = emptyList()
@@ -229,7 +297,9 @@ internal fun ProviderBrowseScreen(
                         answered++
                         val filtered = section.titles.filter { selectedFilter.accepts(it.kind, it.contentType) }
                         if (filtered.isNotEmpty()) {
-                            completed[index] = section.copy(titles = filtered)
+                            val filteredSection = section.copy(titles = filtered)
+                            completed[index] = filteredSection
+                            searchPages[section.id] = CloudStreamPagination.syncCursors(searchPages[section.id], filteredSection)
                             providerResults = rankProviderSearch(term, completed.values, priority)
                         }
                     }
@@ -258,7 +328,7 @@ internal fun ProviderBrowseScreen(
                 } else null
                 listOfNotNull(cloud, extra).joinAll()
                 if (answered == 0 && (targets.isNotEmpty() || includeExtra)) {
-                    failure = searchIssues.singleOrNull()?.second ?: "Couldn't get search results"
+                    failure = "Couldn't get search results"
                 }
             }
         } catch (cancelled: CancellationException) {
@@ -294,6 +364,8 @@ internal fun ProviderBrowseScreen(
         if (watchHistory.none { it.item.url == card }) showWatchActions(null)
     }
     val listState = rememberLazyListState()
+    // The channel row can arrive after the other results, which would leave it scrolled out of sight above them.
+    LaunchedEffect(foundChannels.isNotEmpty()) { if (foundChannels.isNotEmpty()) listState.scrollToItem(0) }
     val browseScope = rememberCoroutineScope()
     val visibleSuggestions = suggestions.excludeSearchHistory(recents) { it }
     val dismissOutsideWatchCard = if (!search && watchActionsFor != null) {
@@ -325,7 +397,7 @@ internal fun ProviderBrowseScreen(
         val selectedShelf = shelves.firstOrNull { it.name == expanded }
         val errorMessage = restoreError ?: if (search) failure else (home as? ProviderHomeState.Failed)?.message
         val showCenteredError = remote && errorMessage != null && hero.isEmpty() && rows.isEmpty() &&
-            extraRows.isEmpty() && (search || watchHistory.isEmpty() && syncedProgress.isEmpty() && !syncFailed)
+            extraRows.isEmpty() && foundChannels.isEmpty() && (search || watchHistory.isEmpty() && syncedProgress.isEmpty() && !syncFailed)
         val initialLoading = !search && hero.isEmpty() && (!ready || (loading && active != null))
         val noProviders = ready && providers.isEmpty() && (!search || addons == null && nuvioKey == null)
         val centerEmptyHome = !search && noProviders && errorMessage == null && hero.isEmpty() &&
@@ -336,16 +408,10 @@ internal fun ProviderBrowseScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(if (installed.isEmpty()) "No providers installed" else "No providers available for this screen",
+                Text(VinodhamAccess.contentStatus.ifBlank { "No movies or series are assigned to your PIN yet." },
                     style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
-                OutlinedButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = openProviders) {
-                    Text(appStringResource(R.string.app_text_manage_extensions))
-                }
                 if (!search && BuildConfig.CATALOG_PREVIEW == "shelf" && previewPicker != null) {
                     PreviewCatalogChips(pick = previewPicker)
-                }
-                if (!search && !remote) OutlinedButton(modifier = Modifier.tvFocusHighlight(verticalInset = 4.dp), onClick = openDownloads) {
-                    Text(appStringResource(R.string.ui_go_to_downloads))
                 }
             }
         }
@@ -410,17 +476,30 @@ internal fun ProviderBrowseScreen(
                     if (initialLoading && errorMessage == null) items(2, key = { "pending-shelf:$it" }) {
                         CatalogShelfPlaceholder(showHeading = true, posterWidth = if (remote) televisionBrowseMetrics().posterWidth else 138.dp)
                     }
-                    if (errorMessage != null) item {
+                    if (foundChannels.isNotEmpty()) item(key = "search-channels") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Live TV channels", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleMedium)
+                            LazyRow(Modifier.focusGroup(), contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(foundChannels, key = LiveChannel::key) { channel ->
+                                    ChannelCard(channel, Modifier.width(230.dp)) {
+                                        suggestionPanel = false
+                                        searchHistory.record(term)
+                                        playChannel(channel)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (errorMessage != null && foundChannels.isEmpty()) item {
                         ProviderIssueCard(errorMessage, {
                     if (!search && activeRevision == null && active != null) browseScope.launch { store.retryProvider(active); retry++ }
                     else retry++
                 }, context = if (search) null else active?.name)
-                        if (!search && !remote) OutlinedButton(onClick = openDownloads, modifier = Modifier.padding(horizontal = 16.dp)) {
-                            Text(appStringResource(R.string.ui_go_to_downloads))
-                        }
-                    } else if (noProviders) item {
+                    } else if (noProviders && foundChannels.isEmpty() && channelMatches != null) item {
                         emptyProviders()
-                    } else if (!loading && rows.isEmpty() && extraRows.isEmpty() && (!search || term.length > 1)) item {
+                    } else if (!loading && channelMatches?.isEmpty() == true && rows.isEmpty() && extraRows.isEmpty() &&
+                        (!search || term.length > 1)) item {
                         Text(appStringResource(R.string.app_text_no_results), Modifier.padding(horizontal = 16.dp))
                     }
                     if (search && bestMatches.isNotEmpty()) item(key = "search-best-matches") {
@@ -443,9 +522,24 @@ internal fun ProviderBrowseScreen(
                                 val section = providersByKey[key]
                                 val rowFocus = firstMatchFocus.takeIf { bestMatches.isEmpty() && key == keys.first() }
                                 if (section != null) {
+                                    val pager = searchPages[section.id] ?: CloudStreamPagination.syncCursors(null, section)
+                                    val combinedTitles = remember(section.titles, pager.extraTitles) {
+                                        if (pager.extraTitles.isEmpty()) section.titles.distinctBy(ProviderTitle::key)
+                                        else (section.titles + pager.extraTitles).distinctBy(ProviderTitle::key)
+                                    }
                                     val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
-                                    SearchResultShelf(section.name, "CloudStream", section.titles.distinctBy(ProviderTitle::key),
-                                        ProviderTitle::key, rowState, firstFocus = rowFocus) { title, modifier ->
+                                    SearchResultShelf(
+                                        title = "Results",
+                                        source = null,
+                                        results = combinedTitles,
+                                        itemKey = ProviderTitle::key,
+                                        state = rowState,
+                                        firstFocus = rowFocus,
+                                        hasMore = pager.hasMore,
+                                        loadingMore = pager.loadingMore,
+                                        error = pager.error,
+                                        onLoadMore = { loadMoreSearch(section) },
+                                    ) { title, modifier ->
                                         ProviderPoster(title, artwork, catalog, modifier, catalogCard = true, tmdbKey = tmdbKey) {
                                             suggestionPanel = false
                                             searchHistory.record(term)
@@ -494,10 +588,10 @@ internal fun ProviderBrowseScreen(
             }, content = content)
     }
     if (filtersOpen) SearchFilterSheet(selectedFilter, { selectedFilter = it }, close = { filtersOpen = false },
-        providers = if (homeSearchOnly) emptyList() else providerOptions,
+        providers = emptyList(),
         chosen = chosenProviders?.toSet(),
         setProviders = if (homeSearchOnly) null else { keys -> chosenProviders = keys?.let { ArrayList(it) } },
-        scopedProvider = scopedProvider?.let { SearchProviderOption(it.key, it.name, it.iconUrl) }, artwork = artwork,
+        scopedProvider = null, artwork = artwork,
         providerOrder = searchProviderOrder, setProviderOrder = { searchHistory.setProviderOrder(it) })
     if (sourcePicker?.open ?: choosing) ProviderPicker(
         providers, active, artwork, remote, pins, store::toggleHomePin, store, installed,

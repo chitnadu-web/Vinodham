@@ -1,136 +1,91 @@
-<!-- Vinodham project README -->
-
 <p align="center">
-  <img src="docs/assets/vinodham-logo.jpg" width="180" alt="Vinodham logo">
+  <img src="app/src/main/res/drawable-nodpi/vinodham_mark.png" width="128" alt="Vinodham app icon">
 </p>
 
 <h1 align="center">Vinodham</h1>
 
-<p align="center">
-  <strong>Your entertainment, all in one place.</strong><br>
-  A native media experience for Android phones, tablets and Android TV.
-</p>
+<p align="center">A native Live TV &amp; Movies streaming app for Android, Android TV, and Amazon Fire TV Stick, backed by a secure Supabase Admin Portal.</p>
 
 <p align="center">
-  <a href="https://github.com/chitnadu-web/Vinodham/releases">Download APK</a> ·
   <a href="https://github.com/chitnadu-web/Vinodham/releases">Releases</a> ·
   <a href="#features">Features</a> ·
-  <a href="#installation">Installation</a> ·
-  <a href="#build-from-source">Build from source</a> ·
-  <a href="#contributing">Contributing</a>
+  <a href="#supported-devices--apks">Supported Devices</a> ·
+  <a href="#admin-portal--supabase-backend">Admin Portal</a> ·
+  <a href="#build-from-source">Build from Source</a> ·
+  <a href="#license">License</a>
 </p>
 
 ---
 
-## About Vinodham
+## About
 
-**Vinodham** is an Android media centre built to bring content discovery, provider integrations and video playback into one application. It supports both touch-based navigation on mobile devices and remote-friendly navigation on Android TV.
+**Vinodham** brings Live TV (M3U playlists + CloudStream live plugins) and Movies (CloudStream movie plugins) together in one fast, remote-friendly Android application. It automatically detects phone vs. TV layouts with full D-pad navigation, focus restoration, and edge-to-edge fullscreen playback.
 
-Vinodham is designed around configurable content sources. What appears in the catalogue depends on the providers, extensions and add-ons you choose to configure.
+All users, countries, languages, playlists, CloudStream repositories, and app updates are managed centrally from the **Vinodham Admin Portal** and enforced server-side in **Supabase**.
+
+---
 
 ## Features
 
-| Area | What you can do |
+| Area | Highlights |
 | --- | --- |
-| **Discover** | Browse provider-powered catalogues, explore content rows and open supported collections in a full grid. |
-| **Search** | Find titles, use suggestions, revisit recent searches and narrow results by provider or media type. |
-| **Your library** | Keep a watchlist, continue watching and track progress for individual episodes. |
-| **Video player** | Play supported sources, switch sources, and select available audio tracks and subtitles. |
-| **Downloads** | Queue supported downloads on Android mobile and play saved files offline. |
-| **Extensions and add-ons** | Manage supported CloudStream-compatible extensions, Nuvio plugins and Stremio add-ons. |
-| **Android TV** | Use remote-friendly navigation and clear focus states, designed for the television experience. |
-| **Languages** | Choose from 43 interface language options, including Telugu and other Indian and international languages. |
+| **Live TV** | Browse by **Favorites**, **Recent**, **Sports**, and admin-configured countries (e.g. **India**, **Australia**) with live channel counts directly on active pills, inline channel search, automatic duplicate-channel merging into switchable stream sources, and a remote-friendly in-player channel drawer. |
+| **Movies** | Browse CloudStream movie catalogs with automatic infinite-scroll pagination across categories and search results, language pills integrated with movie-only search, Continue Watching, and full-screen category grids (**View all**). |
+| **Dual-Engine Player** | Powered by **LibVLC** and **AndroidX Media3 (ExoPlayer)** with Adaptive Bitrate (ABR) streaming up to 4K, edge-to-edge display cutout fullscreen, persistent **Fit / Zoom / Stretch** resize modes, source switching, and audio/subtitle track selection. |
+| **PIN Access & Security** | 6-digit PIN login with one-way bcrypt hashing, per-user device limits (concurrency-safe activation), expiry dates, and strict server-side catalog enforcement (`vin_get_catalog`). |
+| **Admin Portal** | Desktop-first web dashboard (`admin/`) with strict CSP (no inline scripts or styles), 5 management sections, server-side SSRF-protected URL & `.cs3` plugin testing (`admin-test-url` Edge Function), direct `.m3u`/`.m3u8` file upload to Supabase Storage, and Audit & Health Logs. |
+| **App Updates** | Independent **64-bit (`arm64-v8a`)** and **32-bit (`armeabi-v7a`)** update channels managed from the Admin Portal with automatic device ABI detection. |
 
-## Screenshots
+---
 
-Screenshots will be added here as the interface captures are prepared.
+## Supported Devices & APKs
 
-## Installation
+Vinodham requires **Android 8.0 or later (API 26)** and ships two architecture-specific APKs on every release in [GitHub Releases](https://github.com/chitnadu-web/Vinodham/releases):
 
-1. Open the [Vinodham Releases page](https://github.com/chitnadu-web/Vinodham/releases).
-2. Choose a published build and download the APK asset.
-3. Install the APK on a compatible Android device. If Android asks, allow installation from the app you used to open the APK.
-4. Launch Vinodham and follow the first-run setup.
+- **`Vinodham-64bit.apk`** (`arm64-v8a`) — Android phones, tablets, Google TV, and 64-bit Android TV devices.
+- **`Vinodham-32bit.apk`** (`armeabi-v7a`) — Amazon Fire TV Stick (including Fire TV Stick 4K 2nd Gen / Fire OS 8) and 32-bit Android TV devices.
 
-**Compatibility:** Android 8.0 (API 26) or later, including compatible Android TV devices.
+Open **Settings → Check for updates** inside the app to install the latest published build for your device's architecture.
 
-> Release builds may be marked as pre-release. Review the release notes before installing and use builds from this repository only.
+---
 
-## Getting started
+## Admin Portal & Supabase Backend
 
-On first launch, choose your preferred interface language and browsing layout. Open **Settings** to configure available integrations and playback preferences.
+The repository includes the full backend and administration portal:
 
-Your catalogue depends on the content sources you configure. Provider availability, source quality and playback compatibility can vary.
+- **Database migrations:** [`supabase/migrations/`](supabase/migrations/) (`001` through `011`), including bcrypt PIN storage, row-level security (RLS), PIN-scoped catalog RPCs, global country/language config, audit/error logging, and the `vin-m3u-playlists` Supabase Storage bucket.
+- **Edge Function:** [`supabase/functions/admin-test-url/`](supabase/functions/admin-test-url/) — admin-authenticated, SSRF-protected server-side testing for M3U playlists, CloudStream repositories, and `.cs3` plugin binaries.
+- **Web Admin Portal:** [`admin/`](admin/) (`index.html`, `styles.css`, `app.js`) — static frontend deployable to any static host (GitHub Pages, Cloudflare Pages, Netlify, Vercel, etc.) with five tabs:
+  1. **PINs & Users**
+  2. **Live TV – CloudStream**
+  3. **Live TV – M3U Playlists** (URL or direct `.m3u`/`.m3u8` file upload to Supabase Storage)
+  4. **Movies – CloudStream**
+  5. **App Updates** (separate 64-bit & 32-bit configurations)
 
-## Build from source
+---
 
-### Requirements
+## Build from Source
 
-- JDK 17 or newer
-- Android SDK Platform 37
-- Android NDK
-- CMake
-- The Android SDK build tools required by the Gradle build
+Requires **JDK 17+**, **Android SDK**, **Android NDK**, and **CMake**. The repository includes the Gradle Wrapper.
 
-The repository includes the Gradle Wrapper.
-
-**Windows (PowerShell)**
-
-```powershell
-.\gradlew.bat :app:assembleDebug
-```
-
-**macOS and Linux**
+**macOS / Linux**
 
 ```sh
-./gradlew :app:assembleDebug
+./gradlew :app:testDebugUnitTest :app:assembleDebug
 ```
 
-Debug APKs are generated under:
+**Windows**
 
+```powershell
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
 ```
-app/build/outputs/apk/debug/
-```
 
-Keep local configuration and credentials in the ignored `local.properties` file. Do not commit API keys, signing credentials or other secrets.
+Architecture-specific APKs are written to `app/build/outputs/apk/debug/`. Keep any local signing or API settings in the git-ignored `local.properties` file.
 
-## Supported languages
+---
 
-Vinodham provides **43 interface language options**. Translation completeness can differ by language and may change as contributions are made.
+## Credits & License
 
-## Contributing
+Built on the open-source foundations of [Nuvora](https://github.com/devxrohan/Nuvora) and [CloudStream](https://github.com/recloudstream/cloudstream).
 
-Contributions, bug reports and thoughtful suggestions are welcome.
-
-- Open an issue to discuss bugs, feature ideas or substantial behaviour changes.
-- Work on a separate branch and submit a focused pull request against `main`.
-- Explain the motivation, describe the changes and include the steps used to test them.
-- For UI changes, include before-and-after screenshots where possible.
-- Check touch navigation on mobile and D-pad focus/navigation on Android TV when a change affects both layouts.
-- For translations, update the appropriate locale resources and preserve formatting placeholders and plural quantities.
-
-## Reporting an issue
-
-When reporting a bug, include:
-
-- Vinodham version or build number
-- Device model and Android version
-- Whether you are using the mobile or TV layout
-- Steps to reproduce the issue
-- Relevant logs or screenshots, after removing personal information and secrets
-
-[Open a GitHub issue](https://github.com/chitnadu-web/Vinodham/issues/new).
-
-## Acknowledgements
-
-Vinodham builds on the work of open-source projects and their communities. Special thanks to the maintainers and contributors behind:
-
-- [CloudStream](https://github.com/recloudstream/cloudstream) — provider and extension ecosystem.
-- [Nuvio](https://github.com/NuvioMedia/NuvioTV) — plugin ecosystem and Android integrations.
-- [Stremio](https://github.com/Stremio/stremio-addon-sdk) — add-on protocol and developer resources.
-
-Please review each project's own licence and terms when using its software or integrations.
-
-## Licence
-
-Vinodham is licensed under the **GNU General Public License v3.0**. See the [LICENSE](LICENSE) file for details.
+Vinodham is licensed under the **GNU General Public License v3.0**. See [LICENSE](LICENSE) for details.

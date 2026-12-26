@@ -42,7 +42,7 @@ val liveDelay = providers.gradleProperty("NUVORA_LIVE_DELAY_MS")
 
 val releaseRepository = providers.gradleProperty("NUVORA_RELEASE_REPOSITORY")
     .map { value -> value.trim().takeIf { it.matches(Regex("[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}")) }.orEmpty() }
-    .orElse("devxrohan/Nuvora")
+    .orElse("chitnadu-web/Vinodham")
 
 val publicFields = listOf("TRAKT_CLIENT_ID", "SIMKL_CLIENT_ID", "ANIMESKIP_CLIENT_ID",
     "ANILIST_CLIENT_ID", "MAL_CLIENT_ID", "OPENSUBTITLES_API_KEY")
@@ -58,10 +58,10 @@ android {
     sourceSets["main"].kotlin.directories.add(rootProject.file("shared/catalog").absolutePath)
     sourceSets["main"].kotlin.directories.add(rootProject.file("shared/integrations").absolutePath)
     defaultConfig {
-        applicationId = "com.devxrohan.nuvora"
+        applicationId = "com.vinodham.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
+        versionCode = 100 + (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0)
         versionName = "1.0.3"
         buildConfigField("boolean", "PLAYER_DEBUG_COLORS", debugColors.get().toString())
         buildConfigField("boolean", "UPDATE_PREVIEW", "false")
@@ -73,17 +73,30 @@ android {
             buildConfigField("String", name, "\"" + value.get() + "\"")
         }
         buildConfigField("String", "TMDB_FALLBACK_URL", "\"${tmdbFallbackUrl.get()}\"")
+        buildConfigField("String", "SUPABASE_URL", "\"https://nwktssfkyqtxgqmthpwe.supabase.co\"")
+        buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"sb_publishable_5N8VegFrTnU5_BHBWXt7bQ_9EhIWvd9\"")
     }
     splits {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
-            isUniversalApk = diagnosticFlag("NUVORA_UNIVERSAL_APK").get()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = false
         }
     }
     packaging {
         jniLibs.useLegacyPackaging = true
+    }
+    signingConfigs {
+        val keystorePath = System.getenv("VINODHAM_KEYSTORE_PATH")
+        if (!keystorePath.isNullOrBlank() && file(keystorePath).isFile) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("VINODHAM_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("VINODHAM_KEY_ALIAS")
+                keyPassword = System.getenv("VINODHAM_KEY_PASSWORD")
+            }
+        }
     }
     buildTypes {
         debug {
@@ -98,6 +111,7 @@ android {
             if (!diagnosticFlag("NUVORA_OPTIMIZED_DEBUG").get()) proguardFiles("proguard-debug.pro")
         }
         release {
+            signingConfig = signingConfigs.findByName("release")
             buildConfigField("String", "CATALOG_PREVIEW", "\"picker\"")
             isMinifyEnabled = true
             isShrinkResources = true
@@ -144,4 +158,5 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:1.9.3")
     implementation("androidx.media3:media3-exoplayer-dash:1.9.3")
     implementation("androidx.media3:media3-ui:1.9.3")
+    testImplementation("junit:junit:4.13.2")
 }

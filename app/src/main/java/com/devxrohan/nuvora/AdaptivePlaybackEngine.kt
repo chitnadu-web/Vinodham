@@ -40,6 +40,8 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.common.AudioAttributes
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
 import androidx.media3.exoplayer.drm.FrameworkMediaDrm
 import androidx.media3.exoplayer.drm.HttpMediaDrmCallback
@@ -160,6 +162,7 @@ internal class AdaptivePlaybackEngine(
     suspend fun open(
         uri: String, headers: Map<String, String>, options: List<String>, start: Long, keepPicture: Boolean,
         live: Boolean, useMedia3: Boolean = false, formatUrl: String = uri, qualityCap: Int = Int.MAX_VALUE,
+        manualQualityHeight: Int? = null,
         audioLanguages: List<String> = emptyList(), metered: Boolean = false, bufferMb: Int? = null,
         autoPlay: Boolean = true, formatMime: String? = null, license: PlaybackLicense? = null,
         subtitlesOff: Boolean = false,
@@ -247,7 +250,17 @@ internal class AdaptivePlaybackEngine(
             sources.setDrmSessionManagerProvider { drm }
         }
         val renderers = AdaptivePlaybackRenderers(context, videoDecoding, audioDecoding) { adaptiveAudioDelayUs }
+        val trackSelector = DefaultTrackSelector(
+            context,
+            AdaptiveTrackSelection.Factory(
+                /* minDurationForQualityIncreaseMs = */ 10_000,
+                /* maxDurationForQualityDecreaseMs = */ 25_000,
+                /* minDurationToRetainAfterDiscardMs = */ 25_000,
+                /* bandwidthFraction = */ 0.7f,
+            ),
+        )
         val engine = ExoPlayer.Builder(context, renderers)
+            .setTrackSelector(trackSelector)
             .setLoadControl(loadControl.build())
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true)
@@ -327,7 +340,8 @@ internal class AdaptivePlaybackEngine(
                 val heights = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.flatMap { group ->
                     (0 until group.length).map { group.getTrackFormat(it).height }
                 }.filter { it > 0 }.distinct().sortedDescending()
-                manifestInfo.value = AdaptiveManifestInfo(heights)
+                // Single-quality streams should not advertise an ABR quality ladder.
+                manifestInfo.value = if (heights.size > 1) AdaptiveManifestInfo(heights) else null
                 audioId = selectedTrack(engine, C.TRACK_TYPE_AUDIO)
                 subtitleId = selectedTrack(engine, C.TRACK_TYPE_TEXT)
                 publish(engine)
@@ -354,8 +368,12 @@ internal class AdaptivePlaybackEngine(
 
             override fun onPlayerError(error: PlaybackException) = publish(engine)
         })
-        engine.trackSelectionParameters = engine.trackSelectionParameters.buildUpon()
-            .setMaxVideoSize(Int.MAX_VALUE, qualityCap)
+        engine.trackSelectionParameters = buildMedia3VideoParams(
+            engine.trackSelectionParameters,
+            engine.currentTracks,
+            manualQualityHeight,
+            qualityCap,
+        ).buildUpon()
             .setPreferredAudioLanguages(*audioLanguages.toTypedArray())
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, subtitlesOff)
             .build()
@@ -379,6 +397,52 @@ internal class AdaptivePlaybackEngine(
         applyAdaptiveVolume(engine, engine.audioSessionId)
         engine.playWhenReady = autoPlay
         engine.prepare()
+    }
+
+    /**
+     * Switches Media3 video quality in-place without restarting playback.
+     * Returns true when applied live (Media3), or false when the caller must reopen (LibVLC).
+     */
+    fun setVideoQuality(manualHeight: Int?, autoCap: Int): Boolean {
+        val engine = exo ?: return false
+        engine.trackSelectionParameters = buildMedia3VideoParams(
+            engine.trackSelectionParameters,
+            engine.currentTracks,
+            manualHeight,
+            autoCap,
+        )
+        publish(engine)
+        return true
+    }
+
+    private fun buildMedia3VideoParams(
+        current: androidx.media3.common.TrackSelectionParameters,
+        tracks: Tracks,
+        manualHeight: Int?,
+        autoCap: Int,
+    ): androidx.media3.common.TrackSelectionParameters {
+        val builder = current.buildUpon().clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+        if (manualHeight == null) {
+            // Auto ABR: allow smooth upgrades/downgrades up to autoCap.
+            return builder
+                .setMinVideoSize(0, 0)
+                .setMaxVideoSize(Int.MAX_VALUE, autoCap)
+                .build()
+        }
+        // Manual quality lock: override matching video tracks when known, and pin min/max height as guard.
+        for (group in tracks.groups) {
+            if (group.type != C.TRACK_TYPE_VIDEO) continue
+            val matching = (0 until group.length).filter { idx ->
+                group.isTrackSupported(idx) && group.getTrackFormat(idx).height == manualHeight
+            }
+            if (matching.isNotEmpty()) {
+                builder.addOverride(TrackSelectionOverride(group.mediaTrackGroup, matching))
+            }
+        }
+        return builder
+            .setMinVideoSize(0, manualHeight)
+            .setMaxVideoSize(Int.MAX_VALUE, manualHeight)
+            .build()
     }
 
     private fun publish(engine: ExoPlayer) {

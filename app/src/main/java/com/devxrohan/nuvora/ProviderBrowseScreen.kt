@@ -223,12 +223,6 @@ internal fun ProviderDetailDialog(
                             play = playAction.takeIf { playable }, resume = resumePlayback)
                         else DetailPlayButton(resumePlayback, play = playAction)
                         if (media.kind == MediaKind.movie) DetailWatchProgress(resumePlayback)
-                        if (token != null && media.kind != MediaKind.livestream &&
-                            (episodes.seasons.isEmpty() || media.kind == MediaKind.movie)) DetailDownloadButton(
-                            entry = entry, onStart = { launchDownload(target, token) },
-                            onManage = { manageId = it.id }, onProgress = { progressId = it.id },
-                            modifier = if (television) Modifier.widthIn(min = 150.dp) else Modifier.fillMaxWidth(),
-                        )
                     }
                 }
             }
@@ -247,7 +241,7 @@ internal fun ProviderDetailDialog(
                     val imdb by produceState(item.imdbRating, item.url, item.imdbId, current != null) {
                         if (current != null && value == null) value = artwork.imdbRating(item)
                     }
-                    val metadata = listOfNotNull(title.provider.name, item.contentRating) +
+                    val metadata = listOfNotNull(item.contentRating) +
                         mediaPresentationLabels(item, imdb, tags = 0)
                     Text(metadata.distinct().joinToString(" · "), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -340,13 +334,7 @@ internal fun ProviderDetailDialog(
                                 choice.posterUrl?.takeIf(String::isNotBlank) ?: current.bannerUrl?.takeIf(String::isNotBlank)
                                     ?: current.posterUrl, choice.runtime, artwork, action,
                                 watchHistory = history.progressFor(epItem), focusKey = providerEpisodeKey(choice),
-                                headers = choice.headers.takeIf { !choice.posterUrl.isNullOrBlank() }.orEmpty().ifEmpty { current.headers }) {
-                                if (choice.url.isNotBlank()) DetailDownloadButton(
-                                    entry = entry,
-                                    onStart = { launchDownload(epItem, choice.url) }, onManage = { manageId = it.id },
-                                    onProgress = { progressId = it.id }, iconOnly = true,
-                                )
-                            }
+                                headers = choice.headers.takeIf { !choice.posterUrl.isNullOrBlank() }.orEmpty().ifEmpty { current.headers }) {}
                         }
                     }
                 }

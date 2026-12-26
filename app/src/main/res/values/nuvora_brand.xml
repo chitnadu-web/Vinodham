@@ -1,7 +1,8 @@
 <resources>
-    <string name="app_name" translatable="false">Nuvora</string>
-    <color name="nuvora_launcher_background">#090909</color>
-    <color name="nuvora_splash_background">#0E0E10</color>
-    <color name="nuvora_wordmark_red">#FF2948</color>
-    <color name="nuvora_wordmark_cream">#FFF2DE</color>
+    <string name="app_name" translatable="false">Vinodham</string>
+    <color name="nuvora_launcher_background">#0D1824</color>
+    <color name="nuvora_splash_background">#0D1824</color>
+    <color name="nuvora_wordmark_red">#E50914</color>
+    <color name="nuvora_wordmark_cream">#F5F5F7</color>
+    <color name="vinodham_amber">#F5A623</color>
 </resources>

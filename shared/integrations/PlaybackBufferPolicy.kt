@@ -15,7 +15,10 @@ internal fun adaptiveHeightForDevice(totalMb: Long?, lowRam: Boolean, panelHeigh
     val low = lowRam || (totalMb != null && totalMb in 1..2047)
     val deviceCap = when {
         !hardwareDecoding && low -> 720
-        hardwareDecoding && totalMb != null && totalMb >= 6144 && !low -> 2160
+        !hardwareDecoding -> 1080
+        // 4K Android TVs, Google TV, Nvidia Shield, and Fire TV Stick 4K often have 2–4 GB RAM with 4K HW decoders.
+        panelHeight >= 2160 -> 2160
+        !low && (totalMb == null || totalMb >= 3072) -> 2160
         else -> 1080
     }
     val panelCap = if (panelHeight > 0) adaptiveRungs.firstOrNull { it >= panelHeight } ?: 2160 else 2160

@@ -1,0 +1,76 @@
+name: Build Vinodham
+on:
+  push:
+    branches: [feature/**]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: vinodham-build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Install Android SDK components
+        run: sdkmanager --install "platforms;android-37.0" "build-tools;36.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
+      # Every build must be signed with the same key, or a new APK can't install over the old one.
+      # The key is kept in the Actions cache, which GitHub clears after 7 days without a build.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: vinodham-debug-keystore-v1
+      - name: Create the debug signing key on first use
+        run: |
+          if [ ! -f ~/.android/debug.keystore ]; then
+            mkdir -p ~/.android
+            keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+      - name: Assemble debug APKs
+        env:
+          TMDB_FALLBACK_URL: ${{ secrets.TMDB_FALLBACK_URL }}
+          # The runner sets XDG_CONFIG_HOME, which would make Gradle look for the key somewhere else.
+          ANDROID_USER_HOME: /home/runner/.android
+        run: |
+          bash gradlew :app:testDebugUnitTest :app:assembleDebug \
+            -Pandroid.settings.executionProfile=ciOptimized \
+            -Pkotlin.compiler.execution.strategy=in-process \
+            --build-cache --max-workers=2 --console=plain \
+            -Dorg.gradle.jvmargs='-Xmx3g -XX:ActiveProcessorCount=2 -Dfile.encoding=UTF-8'
+      - name: Check the APK is signed with the saved key
+        run: |
+          key=$(keytool -list -v -keystore ~/.android/debug.keystore -storepass android | grep -m1 'SHA256:' | awk '{print $2}' | tr -d ':' | tr 'A-F' 'a-f')
+          apk=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/*arm64-v8a*.apk | grep -m1 'SHA-256 digest' | awk '{print $NF}')
+          echo "saved key: $key"
+          echo "apk:       $apk"
+          test "$key" = "$apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vinodham-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          compression-level: 0
+      - name: Publish APK as a GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          code=$((100 + GITHUB_RUN_NUMBER))
+          cp $(ls app/build/outputs/apk/debug/*arm64-v8a*.apk | head -n1) Vinodham-64bit.apk
+          cp $(ls app/build/outputs/apk/debug/*armeabi-v7a*.apk | head -n1) Vinodham-32bit.apk
+          gh release create "build-$code" Vinodham-64bit.apk Vinodham-32bit.apk --target "$GITHUB_SHA" \
+            --title "Vinodham build $code" --notes "Version code $code · Vinodham-64bit.apk (phones & 64-bit TV) · Vinodham-32bit.apk (Fire TV Sticks & 32-bit Google/Android TV)" --prerelease
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/build-$code/Vinodham-64bit.apk"
+          echo "### Publish in the admin portal" >> "$GITHUB_STEP_SUMMARY"
+          echo "Version code: **$code**" >> "$GITHUB_STEP_SUMMARY"
+          echo "APK URL (auto-picks 64-bit or 32-bit per device): $url" >> "$GITHUB_STEP_SUMMARY"

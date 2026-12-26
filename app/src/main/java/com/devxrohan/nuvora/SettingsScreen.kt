@@ -103,16 +103,7 @@ internal fun SettingsScreen(
             if (page == SettingsPage.General) {
                 item {
                     SettingsGroup(appStringResource(R.string.nuvora_general)) {
-                        SettingsTile(appStringResource(R.string.nuvora_language),
-                            languages.firstOrNull { it.first == selectedLanguage }?.second ?: system) { sheet = "language" }
-                        HorizontalDivider()
-                        SettingsTile(appStringResource(R.string.nuvora_defaulthomescreen), appStringResource(settings.startScreen.label)) {
-                            sheet = "startScreen"
-                        }
-                        HorizontalDivider()
                         SettingsSwitchRow(appStringResource(R.string.nuvora_recordwatchhistory), settings.recordHistory, repository::setRecordHistory)
-                        HorizontalDivider()
-                        SettingsTile(appStringResource(R.string.ui_app_layout), appStringResource(settings.browseLayout.labelResource)) { sheet = "browseLayout" }
                         HorizontalDivider()
                         SettingsTile(appStringResource(R.string.nuvora_titleposition),
                             appStringResource(settings.titlePosition.label)) { sheet = "titlePosition" }
@@ -132,27 +123,18 @@ internal fun SettingsScreen(
                 }
                 item {
                     SettingsGroup(appStringResource(R.string.nuvora_appdata)) {
-                        SettingsTile(appStringResource(R.string.app_text_clear_image_and_video_cache), android.text.format.Formatter.formatShortFileSize(context, cacheBytes.toLong())) {
+                        SettingsTile("Clear cache", android.text.format.Formatter.formatShortFileSize(context, cacheBytes.toLong())) {
                             sheet = "clearArtwork"
                         }
-                    }
-                }
-                item {
-                    SettingsGroup(appStringResource(R.string.nuvora_extensions)) {
-                        SettingsTile(appStringResource(R.string.nuvora_cloudstream_extensions),
-                            appStringResource(R.string.app_text_manage_cloudstream_repositories_and_plugins), openCloudStream)
-                        HorizontalDivider()
-                        SettingsTile(appStringResource(R.string.nuvora_nuvio_plugins), appStringResource(R.string.app_text_manage_nuvio_scrapers), openNuvio)
-                        HorizontalDivider()
-                        SettingsTile(appStringResource(R.string.nuvora_stremio_addons),
-                            appStringResource(R.string.app_text_manage_and_browse_installed_add_ons), openStremio)
                     }
                 }
                 item {
                     SettingsGroup(appStringResource(R.string.nuvora_player)) {
                         SettingsTile(appStringResource(R.string.nuvora_player), appStringResource(R.string.app_text_gestures_decoding_quality), openPlayer)
                         HorizontalDivider()
-                        SettingsTile(appStringResource(R.string.app_text_accounts_network_downloads), appStringResource(R.string.app_text_subtitles_tracking_network_downloads), openAccounts)
+                        SettingsTile(appStringResource(R.string.ui_dns_pref), if (settings.dns.enabled) settings.dns.provider.label else "Use Android DNS") {
+                            sheet = "dns"
+                        }
                     }
                 }
             }
@@ -196,8 +178,6 @@ internal fun SettingsScreen(
                     val playerLabel = externalPlayer?.label ?: settings.preferredPlayerId ?: "Built-in player (VLC)"
                     SettingsTile(appStringResource(R.string.app_text_default_player), playerLabel) { sheet = "defaultPlayer" }
                     HorizontalDivider()
-                    SettingsTile(appStringResource(R.string.ui_open_local_video), appStringResource(R.string.app_text_play_a_file_saved_on_this_device), openVideo)
-                    HorizontalDivider()
                     if (!remote) {
                         SettingsTile(appStringResource(R.string.app_text_left_gesture), settings.leftGesture.displayLabel()) { sheet = "leftGesture" }
                         HorizontalDivider()
@@ -206,14 +186,9 @@ internal fun SettingsScreen(
                         ListItem(headlineContent = { Text(appStringResource(R.string.app_text_double_tap_to_seek)) },
                             trailingContent = { Switch(settings.doubleTap, repository::setDoubleTap) })
                         HorizontalDivider()
-                        ListItem(headlineContent = { Text(appStringResource(R.string.ui_swipe_to_seek_settings)) },
-                            trailingContent = { Switch(settings.swipeSeek, repository::setSwipeSeek) })
+                        SettingsTile(appStringResource(R.string.app_text_seek_duration), appStringResource(R.string.ui_seconds_count, settings.seekSeconds)) { sheet = "seekDuration" }
                         HorizontalDivider()
                     }
-                    SettingsTile(appStringResource(R.string.app_text_seek_duration), appStringResource(R.string.ui_seconds_count, settings.seekSeconds)) { sheet = "seekDuration" }
-                    HorizontalDivider()
-                    SettingsTile(appStringResource(R.string.app_text_network_buffer), settings.bufferOverrideMb?.let { "$it MB" } ?: "Auto") { sheet = "networkBuffer" }
-                    HorizontalDivider()
                     SettingsTile(appStringResource(R.string.app_text_default_resize_mode), settings.resizeMode.displayLabel()) { sheet = "resizeMode" }
                     HorizontalDivider()
                     SettingsTile(appStringResource(R.string.app_text_audio_language),
@@ -227,13 +202,6 @@ internal fun SettingsScreen(
                     HorizontalDivider()
                     SettingsTile(appStringResource(R.string.app_text_maximum_volume), if (settings.maxVolumePercent == 100) "100% (no boost)"
                         else "${settings.maxVolumePercent}%") { sheet = "maxVolume" }
-                    HorizontalDivider()
-                    SettingsTile(appStringResource(R.string.ui_watch_quality_pref), settings.wifiQuality.label) { sheet = "wifiQuality" }
-                    HorizontalDivider()
-                    SettingsTile(appStringResource(R.string.ui_watch_quality_pref_data), settings.mobileQuality.label) { sheet = "mobileQuality" }
-                    HorizontalDivider()
-                    SettingsTile(appStringResource(R.string.app_text_quality_filter_mode), settings.qualityFilter.displayLabel()) { sheet = "qualityFilter" }
-                    HorizontalDivider()
                     HorizontalDivider()
                     SettingsTile(appStringResource(R.string.ui_player_subtitles_settings), appStringResource(R.string.app_text_text_background_and_encoding)) { sheet = "subtitleAppearance" }
                 }
@@ -266,30 +234,23 @@ internal fun SettingsScreen(
             }
             if (page == SettingsPage.General) item {
                 SettingsGroup(appStringResource(R.string.nuvora_about)) {
-                    SettingsTile(appStringResource(R.string.update_check), appStringResource(R.string.app_text_check_the_release_feed)) { sheet = "appUpdate" }
-                    HorizontalDivider()
-                    SettingsSwitchRow(appStringResource(R.string.update_notify_automatically), settings.notifyAppUpdates,
-                        repository::setNotifyAppUpdates)
-                    HorizontalDivider()
-                    SettingsTile(appStringResource(R.string.update_notifications_settings), "") {
-                        try {
-                            context.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName))
-                        } catch (_: android.content.ActivityNotFoundException) {
-                            android.widget.Toast.makeText(context, R.string.update_notification_settings_unavailable,
-                                android.widget.Toast.LENGTH_SHORT).show()
-                        }
+                    val registeredName = VinodhamAccess.catalog.userName
+                    if (registeredName.isNotBlank()) {
+                        ListItem(headlineContent = { Text("Registered to") },
+                            supportingContent = { Text(registeredName) })
+                        HorizontalDivider()
                     }
+                    SettingsTile("Check for updates", "Compare with the latest published version") { sheet = "appUpdate" }
                     HorizontalDivider()
                     val version = remember(context) {
                         runCatching {
                             val info = context.packageManager.getPackageInfo(context.packageName, 0)
                             val name = info.versionName ?: return@runCatching null
                             val build = androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info)
-                            "$name +$build"
+                            "$name (Build $build)"
                         }.getOrNull()
                     }
-                    ListItem(headlineContent = { Text(appStringResource(R.string.ui_extension_version)) },
+                    ListItem(headlineContent = { Text("Version") },
                         supportingContent = { Text(version ?: "Unknown") })
                 }
             }
@@ -328,7 +289,7 @@ internal fun SettingsScreen(
         )
         "browseLayout" -> ChoiceDialog(appStringResource(R.string.ui_app_layout), BrowseLayout.entries.map { it.name to appStringResource(it.labelResource) },
             settings.browseLayout.name, ::close) { repository.setBrowseLayout(BrowseLayout.valueOf(it)) }
-        "appUpdate" -> AppUpdateDialog(AppUpdates.repository, close = ::close)
+        "appUpdate" -> VinodhamUpdateStatusDialog(::close)
         "dns" -> DnsSettingsDialog(settings.dns, ::close, repository::setDns)
         "clearArtwork" -> AlertDialog(
             onDismissRequest = ::close,
@@ -504,12 +465,17 @@ internal fun SettingsScreen(
 
 @Composable
 internal fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SettingsGroupHeading(title)
         val colors = MaterialTheme.colorScheme
         val remote = usesTelevisionLayout()
-        val groupColor = if (remote) colors.surfaceContainerLow else colors.surfaceContainer
-        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(if (remote) 12.dp else 20.dp), color = groupColor) {
+        val groupColor = VinodhamColors.SurfaceCard
+        Surface(
+            Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(if (remote) 14.dp else 18.dp),
+            color = groupColor,
+            border = androidx.compose.foundation.BorderStroke(1.dp, VinodhamColors.Border),
+        ) {
             MaterialTheme(colorScheme = colors.copy(surface = groupColor)) { Column(content = content) }
         }
     }
@@ -517,8 +483,13 @@ internal fun SettingsGroup(title: String, content: @Composable ColumnScope.() ->
 
 @Composable
 internal fun SettingsGroupHeading(title: String) {
-    Text(title, Modifier.padding(horizontal = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
-        style = MaterialTheme.typography.titleMedium)
+    Text(
+        title,
+        Modifier.padding(horizontal = 4.dp),
+        color = VinodhamColors.TextMuted,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+    )
 }
 
 @Composable

@@ -53,12 +53,12 @@ internal data class SettingsState(
     val tvOverscanDp: Int = 0,
     val dns: AppDnsSettings = AppDnsSettings(),
     val startScreen: StartScreen = StartScreen.Home,
-    val wifiQuality: QualityPreference = QualityPreference.q1080,
-    val mobileQuality: QualityPreference = QualityPreference.q1080,
+    val wifiQuality: QualityPreference = QualityPreference.any,
+    val mobileQuality: QualityPreference = QualityPreference.any,
     val qualityFilter: QualityFilterMode = QualityFilterMode.any,
     val audioLanguage: String = "",
     val subtitlesOff: Boolean = false,
-    val resizeMode: ResizeMode = ResizeMode.Fit,
+    val resizeMode: ResizeMode = ResizeMode.Zoom,
     val videoDecoding: DecoderMode = DecoderMode.Automatic,
     val audioDecoding: DecoderMode = DecoderMode.Automatic,
     val preferredPlayerId: String? = null,
@@ -222,7 +222,7 @@ internal class SettingsRepository(context: Context) {
             preferences.getString("doh_custom_url", "").orEmpty(),
         ),
         playbackDiagnostics = preferences.getBoolean("dev_playback_diagnostics", false),
-        language = preferences.getString("language", null),
+        language = preferences.getString("language", "en"),
         setupComplete = preferences.getBoolean("setup_complete", false),
         browseLayout = BrowseLayout.entries.firstOrNull { it.name == preferences.getString("browse_layout", null) } ?: BrowseLayout.Auto,
         providerLanguages = preferences.getStringSet("provider_languages", null).orEmpty().toSet(),
@@ -238,14 +238,14 @@ internal class SettingsRepository(context: Context) {
         startScreen = StartScreen.choices.firstOrNull { it.route == preferences.getString("default_home_screen", null) }
             ?: StartScreen.Home,
         wifiQuality = QualityPreference.entries.firstOrNull { it.name == preferences.getString("wifi_quality", null) }
-            ?: QualityPreference.q1080,
+            ?: QualityPreference.any,
         mobileQuality = QualityPreference.entries.firstOrNull { it.name == preferences.getString("mobile_quality", null) }
-            ?: QualityPreference.q1080,
+            ?: QualityPreference.any,
         qualityFilter = QualityFilterMode.entries.firstOrNull { it.name == preferences.getString("quality_filter_mode", null) }
             ?: QualityFilterMode.any,
         audioLanguage = preferences.getString("preferred_audio_language", "").orEmpty(),
         subtitlesOff = preferences.getBoolean("subtitle_default_off", false),
-        resizeMode = ResizeMode.entries.firstOrNull { it.name == preferences.getString("player_default_resize", null) } ?: ResizeMode.Fit,
+        resizeMode = ResizeMode.entries.firstOrNull { it.name == preferences.getString("player_default_resize", null) } ?: ResizeMode.Zoom,
         videoDecoding = DecoderMode.entries.firstOrNull { it.name == preferences.getString("player_video_decoder", null) }
             ?: if (preferences.getBoolean("player_hw_dec", true)) DecoderMode.Automatic else DecoderMode.SoftwareThenHardware,
         audioDecoding = DecoderMode.entries.firstOrNull { it.name == preferences.getString("player_audio_decoder", null) }

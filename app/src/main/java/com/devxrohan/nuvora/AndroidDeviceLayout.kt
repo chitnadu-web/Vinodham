@@ -25,7 +25,8 @@ internal fun isTelevision(context: Context, configuration: Configuration = conte
     val features = context.packageManager
     return mode == Configuration.UI_MODE_TYPE_TELEVISION ||
         features.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
-        features.hasSystemFeature("android.hardware.type.television")
+        features.hasSystemFeature("android.hardware.type.television") ||
+        features.hasSystemFeature("amazon.hardware.fire_tv")
 }
 
 @Composable

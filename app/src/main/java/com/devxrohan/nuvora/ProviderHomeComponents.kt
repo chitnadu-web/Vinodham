@@ -44,6 +44,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -339,12 +340,18 @@ internal fun ContinueWatchingShelf(
     val rowState = rememberLazyListState()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         var confirmClear by remember { mutableStateOf(false) }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(appStringResource(R.string.ui_continue_watching), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+        Row(Modifier.fillMaxWidth().padding(horizontal = if (television) 24.dp else 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                appStringResource(R.string.ui_continue_watching),
+                Modifier.weight(1f),
+                style = if (television) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = VinodhamColors.TextPrimary,
+            )
             TextButton(onClick = { confirmClear = true }, modifier = Modifier.focusRequester(clearFocus)
                 .then(if (television && history.isNotEmpty()) Modifier.focusProperties { down = firstCardFocus } else Modifier)
                 .tvFocusHighlight()) {
-                Text(appStringResource(R.string.app_text_clear_all))
+                Text(appStringResource(R.string.app_text_clear_all), color = VinodhamColors.TextMuted)
             }
         }
         if (confirmClear) androidx.compose.material3.AlertDialog(

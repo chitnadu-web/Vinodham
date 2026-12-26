@@ -1,5 +1,7 @@
 package com.devxrohan.nuvora
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,7 +17,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -48,35 +52,70 @@ internal fun MultimediaCard(
         else if (overlay) CatalogTitlePlacement.Inside else CatalogTitlePlacement.Below
     val label = if (placement == CatalogTitlePlacement.Hidden && title.isNotBlank())
         Modifier.semantics { contentDescription = title } else Modifier
-    Column(modifier.mediaCardFocus(shape).clip(shape).then(label).clickable(onClick = open)) {
-        Box {
+    Column(
+        modifier
+            .then(label)
+            .clickable(onClick = open),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .mediaCardFocus(shape)
+                .clip(shape)
+                .background(VinodhamColors.SurfaceCard),
+        ) {
             TmdbArtwork(poster, false, catalog, Modifier.fillMaxWidth().aspectRatio(PosterAspectRatio),
                 shimmer = true, headers = posterHeaders, refreshAlternatives = refreshPoster, lastResort = fallbackPoster)
             if (placement == CatalogTitlePlacement.Inside) Text(
                 title,
                 modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .90f))))
-                    .padding(start = 8.dp, end = 8.dp, top = 20.dp, bottom = 7.dp),
-                color = Color.White,
-                style = MaterialTheme.typography.titleSmall,
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Transparent,
+                            0.45f to Color(0x9909111B),
+                            1.0f to Color(0xF009111B),
+                        ),
+                    )
+                    .padding(start = 10.dp, end = 10.dp, top = 28.dp, bottom = 8.dp),
+                color = VinodhamColors.TextPrimary,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = titleLines,
                 overflow = TextOverflow.Ellipsis,
             )
         }
         if (placement == CatalogTitlePlacement.Below) {
-            Box(Modifier.fillMaxWidth().height(posterTitleSlotHeight(titleLines)).padding(horizontal = 8.dp, vertical = 6.dp)) {
-                Text(title, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium,
-                    maxLines = titleLines, overflow = TextOverflow.Ellipsis)
-            }
+            Text(
+                title,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                color = VinodhamColors.TextPrimary,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                maxLines = titleLines,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
 
 @Composable
 private fun Modifier.mediaCardFocus(shape: Shape): Modifier {
-    if (!usesTelevisionLayout()) return this
+    val remote = usesTelevisionLayout()
     var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (remote && focused) 1.045f else 1f,
+        animationSpec = tween(150),
+        label = "posterScale",
+    )
     return onFocusChanged { focused = it.isFocused }
-        .border(2.dp, if (focused) MaterialTheme.colorScheme.onSurface else Color.Transparent, shape)
-        .padding(2.dp)
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .border(
+            width = if (remote && focused) 2.dp else 1.dp,
+            color = if (remote && focused) Color.White.copy(alpha = 0.92f) else VinodhamColors.Border,
+            shape = shape,
+        )
 }

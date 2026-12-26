@@ -62,24 +62,27 @@ internal fun DetailEpisodeCard(
     actions: @Composable () -> Unit,
 ) {
     val remote = usesTelevisionLayout()
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(14.dp)
     var focused by remember { mutableStateOf(false) }
-    val border = if (remote && focused) MaterialTheme.colorScheme.primary else Color.Transparent
+    val borderColor = if (remote && focused) VinodhamColors.AmberSoft else VinodhamColors.Border
+    val borderWidth = if (remote && focused) 2.dp else 1.dp
     Column(Modifier.width(if (remote) 260.dp else 216.dp).clip(shape)
-        .border(if (remote) 2.dp else 0.dp, border, shape)
-        .background(MaterialTheme.colorScheme.surfaceContainerLow).padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        .border(borderWidth, borderColor, shape)
+        .background(if (focused) VinodhamColors.SurfaceElevated else VinodhamColors.SurfaceCard)
+        .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)) {
         val open = if (play != null) Modifier.onFocusChanged { focused = it.isFocused }.clickable(onClick = play)
             else Modifier
-        Column(Modifier.fillMaxWidth().clip(shape).then(open), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).then(open), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             TmdbArtwork(still, true, artwork, Modifier.fillMaxWidth().aspectRatio(BackdropAspectRatio))
             Text("$number. $title",
-                style = MaterialTheme.typography.titleSmall)
+                style = MaterialTheme.typography.titleSmall,
+                color = VinodhamColors.TextPrimary)
             val info = listOfNotNull(airDate?.take(10), runtime?.let { "$it min" })
             if (info.isNotEmpty()) Text(info.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                color = VinodhamColors.AmberSoft)
             if (!summary.isNullOrBlank()) Text(summary, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodySmall)
+                style = MaterialTheme.typography.bodySmall, color = VinodhamColors.TextMuted)
         }
         actions()
     }
@@ -120,7 +123,7 @@ internal fun DetailEpisodeRow(
     headers: Map<String, String> = emptyMap(), end: @Composable () -> Unit = {},
 ) {
     val remote = usesTelevisionLayout()
-    val shape = MaterialTheme.shapes.large
+    val shape = RoundedCornerShape(14.dp)
     val label = appStringResource(R.string.app_text_play_episode)
     val progress = watchHistory?.progress?.toFloat()?.coerceIn(0f, 1f) ?: 0f
     val timeLeft = watchHistory?.takeIf { it.position in 1L until it.duration }?.let(::watchTimeLeftLabel)
@@ -142,34 +145,42 @@ internal fun DetailEpisodeRow(
             },
         )
     } else Modifier
-    Surface(Modifier.fillMaxWidth().then(card), shape = shape, color = MaterialTheme.colorScheme.surfaceContainer) {
+    Surface(
+        Modifier.fillMaxWidth().then(card),
+        shape = shape,
+        color = VinodhamColors.SurfaceCard,
+        border = androidx.compose.foundation.BorderStroke(1.dp, VinodhamColors.Border),
+    ) {
         val group = if (remote) Modifier else Modifier.focusGroup()
-        Row(group.padding(if (remote) 12.dp else 9.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+        Row(group.padding(if (remote) 12.dp else 10.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             val body = Modifier.weight(1f).then(if (!remote && play != null)
                 Modifier.clickable(onClickLabel = label, onClick = play) else Modifier)
             Row(body.padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Box(Modifier.width(if (remote) 150.dp else 84.dp).aspectRatio(BackdropAspectRatio).clip(RoundedCornerShape(8.dp)),
+                Box(Modifier.width(if (remote) 150.dp else 88.dp).aspectRatio(BackdropAspectRatio).clip(RoundedCornerShape(10.dp)),
                     contentAlignment = androidx.compose.ui.Alignment.Center) {
                     TmdbArtwork(still, true, artwork, Modifier.matchParentSize(), shimmer = true, headers = headers)
                     if (play != null) Surface(shape = androidx.compose.foundation.shape.CircleShape,
-                        color = androidx.compose.ui.graphics.Color.Black.copy(alpha = .62f)) {
+                        color = Color(0xB30B0B0F)) {
                         Icon(painterResource(R.drawable.ic_action_play), null, Modifier.padding(6.dp).size(16.dp),
-                            tint = androidx.compose.ui.graphics.Color.White)
+                            tint = Color.White)
                     }
                     if (progress > 0f) androidx.compose.material3.LinearProgressIndicator(
                         progress = { progress },
+                        color = VinodhamColors.CrimsonBright,
+                        trackColor = Color(0x4DFFFFFF),
                         modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
                             .fillMaxWidth().height(if (remote) 4.dp else 3.dp),
                     )
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(title, style = if (remote) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
+                        color = VinodhamColors.TextPrimary,
                         maxLines = if (remote) 2 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
                     val durationLabel = timeLeft ?: runtime?.let { "$it min" }
                     if (durationLabel != null) Text(durationLabel, style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        color = if (timeLeft != null) VinodhamColors.AmberSoft else VinodhamColors.TextMuted)
                 }
             }
             if (!remote) end()
