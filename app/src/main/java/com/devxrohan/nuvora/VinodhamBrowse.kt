@@ -79,6 +79,7 @@ internal data class ContentRows(
     val rows: List<ProviderSection>,
     val loading: Boolean,
     val providers: List<ProviderRef>,
+    val repoLanguages: Map<File, String> = emptyMap(),
     /** Whether a title from these providers is listed in this section. */
     val belongs: (ProviderTitle) -> Boolean,
 ) {
@@ -158,6 +159,16 @@ internal fun rememberContentRows(store: ProviderRepository, catalog: ProviderCat
             plugin.file to areas
         }
     }
+    val repoLanguages = remember(installed, repos) {
+        installed.mapNotNull { plugin ->
+            val internal = plugin.metadata.internalName
+            val lang = repos.firstOrNull { repo ->
+                repo.plugins.keys.any { it.equals(internal, ignoreCase = true) } &&
+                    MovieLanguageFilter.normalizeLanguageTag(repo.language) != null
+            }?.let { MovieLanguageFilter.normalizeLanguageTag(it.language) }
+            lang?.let { plugin.file to it }
+        }.toMap()
+    }
     val providers = remember(ticked, restored, area) {
         store.registeredProviders(includeStartupCache = true)
             .filter { it.hasHome && area in ticked[it.file].orEmpty() }
@@ -191,15 +202,105 @@ internal fun rememberContentRows(store: ProviderRepository, catalog: ProviderCat
         }
         loading = false
     }
-    return ContentRows(rows, loading || !restored, providers) {
+    return ContentRows(rows, loading || !restored, providers, repoLanguages) {
         it.listedIn(area, ticked[it.provider.file].orEmpty())
     }
 }
 
-// A language written in the title or row name wins over the plugin's own, which may carry dubs of several.
-private fun ProviderTitle.isIn(language: String, row: String = ""): Boolean {
-    val named = MAIN_LANGUAGES.filter { name.contains(it, true) || row.contains(it, true) }
-    return if (named.isEmpty()) provider.languageName().equals(language, true) else language in named
+/**
+ * Direct, in-memory Movies language filter (no network search).
+ * Checks shelf name, movie title, movie URL slug, Supabase repo language tag, plugin language, and plugin name.
+ */
+internal object MovieLanguageFilter {
+    private val IGNORED_TAGS = setOf(
+        "all", "any", "multi", "multilingual", "mul", "und", "undetermined", "other", "none", "unknown",
+    )
+
+    private val LANGUAGE_ALIASES: Map<String, List<String>> = mapOf(
+        "telugu" to listOf("telugu", "tollywood"),
+        "tamil" to listOf("tamil", "kollywood"),
+        "hindi" to listOf("hindi", "bollywood"),
+        "malayalam" to listOf("malayalam", "mollywood"),
+        "kannada" to listOf("kannada", "sandalwood"),
+        "english" to listOf("english", "hollywood"),
+        "punjabi" to listOf("punjabi", "pollywood"),
+        "bengali" to listOf("bengali", "bangla"),
+        "marathi" to listOf("marathi"),
+        "gujarati" to listOf("gujarati"),
+    )
+
+    fun normalizeLanguageTag(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed.lowercase() in IGNORED_TAGS) return null
+        val resolved = if (trimmed.length in 2..3 && trimmed.all(Char::isLetter)) {
+            java.util.Locale.forLanguageTag(trimmed)
+                .getDisplayLanguage(java.util.Locale.ENGLISH)
+                .ifBlank { trimmed }
+        } else {
+            trimmed
+        }
+        if (resolved.lowercase() in IGNORED_TAGS) return null
+        return resolved.replaceFirstChar(Char::uppercase)
+    }
+
+    fun aliasesFor(language: String): List<String> {
+        val key = language.trim().lowercase()
+        return LANGUAGE_ALIASES[key] ?: listOf(key)
+    }
+
+    fun textMatchesLanguage(text: String, language: String): Boolean {
+        if (text.isBlank()) return false
+        val aliases = aliasesFor(language)
+        return aliases.any { alias ->
+            if (alias.isEmpty()) false
+            else if (alias.length >= 4) text.contains(alias, ignoreCase = true)
+            else Regex("""(?i)(?:^|[^a-z0-9])${Regex.escape(alias)}(?:$|[^a-z0-9])""").containsMatchIn(text)
+        }
+    }
+
+    fun availableLanguages(
+        configuredMovieLanguages: List<String>,
+        declaredLanguages: List<String>,
+    ): List<String> {
+        val configured = configuredMovieLanguages.mapNotNull(::normalizeLanguageTag)
+        if (configured.isNotEmpty()) return configured.distinctBy { it.lowercase() }
+        val declared = declaredLanguages.mapNotNull(::normalizeLanguageTag).sorted()
+        return (MAIN_LANGUAGES + listOf("English") + declared).distinctBy { it.lowercase() }
+    }
+
+    fun matches(
+        selectedLanguage: String,
+        titleName: String,
+        titleUrl: String,
+        rowName: String,
+        providerName: String,
+        providerLanguage: String?,
+        repoLanguage: String?,
+    ): Boolean {
+        val target = normalizeLanguageTag(selectedLanguage) ?: return true
+        // 1. Direct match on row name, movie title, or URL slug wins immediately (also supports dual-audio titles).
+        if (textMatchesLanguage(rowName, target) ||
+            textMatchesLanguage(titleName, target) ||
+            textMatchesLanguage(titleUrl, target)
+        ) {
+            return true
+        }
+        // 2. If the row, title, or URL explicitly names a *different* known language, exclude it.
+        val knownOtherLanguage = LANGUAGE_ALIASES.keys.any { other ->
+            !other.equals(target, ignoreCase = true) && (
+                textMatchesLanguage(rowName, other) ||
+                    textMatchesLanguage(titleName, other) ||
+                    textMatchesLanguage(titleUrl, other)
+                )
+        }
+        if (knownOtherLanguage) return false
+        // 3. Fall back to Supabase repo language, plugin declared language, or plugin name.
+        val normalizedRepo = normalizeLanguageTag(repoLanguage)
+        if (normalizedRepo != null && normalizedRepo.equals(target, ignoreCase = true)) return true
+        val normalizedProvider = normalizeLanguageTag(providerLanguage)
+        if (normalizedProvider != null && normalizedProvider.equals(target, ignoreCase = true)) return true
+        return textMatchesLanguage(providerName, target)
+    }
 }
 
 @Composable
@@ -218,28 +319,17 @@ internal fun VinodhamBrowseScreen(
     var retry by rememberSaveable { mutableIntStateOf(0) }
     val content = rememberContentRows(store, catalog, area, retry)
     var picked by rememberSaveable(area) { mutableStateOf<String?>(null) }
-    // Movies are controlled strictly by Movie plugin selection, never by Live TV language/category filters.
-    val languages = remember(content.rows) {
-        val declared = content.rows.flatMap { row -> row.titles.mapNotNull { it.provider.languageName() } }
-        (MAIN_LANGUAGES + declared.sorted()).distinctBy { it.lowercase() }
+    // Movies are controlled by Movie plugin selection and optional Supabase movieLanguages config.
+    val configuredMovieLanguages = VinodhamAccess.catalog.movieLanguages
+    val languages = remember(content.rows, content.repoLanguages, configuredMovieLanguages) {
+        val declared = content.rows.flatMap { row ->
+            row.titles.mapNotNull { it.provider.languageName() }
+        } + content.repoLanguages.values
+        MovieLanguageFilter.availableLanguages(configuredMovieLanguages, declared)
     }
-    val language = picked
+    val language = picked?.takeIf { sel -> languages.any { it.equals(sel, ignoreCase = true) } }
     // Empty means no language filter.
     val wanted = language?.let(::listOf) ?: emptyList()
-    // Home pages only carry some titles, so a language filter asks the plugins for more.
-    var searching by remember { mutableStateOf(false) }
-    val found by produceState(emptyList<ProviderTitle>(), area, wanted, content.providers) {
-        value = emptyList()
-        // Searching for "English" would only match titles with that word in them.
-        val terms = wanted.filter { it in MAIN_LANGUAGES }
-        searching = terms.isNotEmpty() && content.providers.isNotEmpty()
-        if (!searching) return@produceState
-        for (term in terms) catalog.searchAll(content.providers, term) { _, section ->
-            value = (value + section.titles.filter { content.belongs(it) && (it.isIn(term) || it.name.contains(term, true)) })
-                .distinctBy(ProviderTitle::key)
-        }
-        searching = false
-    }
     val scope = rememberCoroutineScope()
     val sectionPages = remember(area, retry) { mutableStateMapOf<String, CloudStreamPagination.SectionState>() }
     LaunchedEffect(content.rows) {
@@ -291,23 +381,40 @@ internal fun VinodhamBrowseScreen(
         }
     }
 
-    val rows = remember(content.rows, wanted, sectionPages.toMap()) {
-        content.rows.mapNotNull { row ->
+    val sections = remember(content.rows, content.repoLanguages, wanted, sectionPages.toMap()) {
+        val filteredRows = content.rows.mapNotNull { row ->
             val extra = sectionPages[row.id]?.extraTitles.orEmpty()
             val combined = if (extra.isEmpty()) row.titles else (row.titles + extra).distinctBy(ProviderTitle::key)
-            val filtered = if (wanted.isEmpty()) combined else combined.filter { title -> wanted.any { title.isIn(it, row.name) } }
+            val filtered = if (wanted.isEmpty()) {
+                combined
+            } else {
+                combined.filter { title ->
+                    wanted.any { lang ->
+                        MovieLanguageFilter.matches(
+                            selectedLanguage = lang,
+                            titleName = title.name,
+                            titleUrl = title.url,
+                            rowName = row.name,
+                            providerName = title.provider.name,
+                            providerLanguage = title.provider.languageName(),
+                            repoLanguage = content.repoLanguages[title.provider.file],
+                        )
+                    }
+                }
+            }
             if (filtered.isEmpty()) null else row.copy(titles = filtered)
         }
+        val selectedLang = wanted.singleOrNull()
+        if (selectedLang == null) {
+            filteredRows
+        } else {
+            // Shelves explicitly named after the selected language (e.g. "Telugu Movies", "Tollywood") come first.
+            filteredRows.sortedByDescending { row ->
+                MovieLanguageFilter.textMatchesLanguage(row.name, selectedLang)
+            }
+        }
     }
-    val more = remember(rows, found) {
-        val shown = rows.flatMapTo(HashSet()) { row -> row.titles.map { it.key } }
-        found.filter { it.key !in shown }
-    }
-    val loading = content.loading || searching
-    val heading = wanted.singleOrNull()?.let { "More in $it" } ?: "More"
-    val sections = remember(rows, more, heading) {
-        if (more.isEmpty()) rows else rows + ProviderSection(heading, more, "language-search")
-    }
+    val loading = content.loading
     val heroTitles = remember(sections) {
         sections.flatMap { it.titles }.distinctBy(ProviderTitle::key).take(6)
     }

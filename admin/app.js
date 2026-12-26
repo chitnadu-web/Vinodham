@@ -526,8 +526,8 @@ function renderPinEditor(pin) {
     }
     const list = Array.from(allowedLangs);
     langBox.replaceChildren(
-      list.length === 0
-        ? h("span", { className: "muted" }, "Select at least one country above to choose its languages.")
+      ...(list.length === 0
+        ? [h("span", { className: "muted" }, "Select at least one country above to choose its languages.")]
         : list.map((lang) => {
             const cb = h("input", {
               type: "checkbox",
@@ -538,7 +538,7 @@ function renderPinEditor(pin) {
               },
             });
             return h("label", { className: "check-pill" }, cb, lang);
-          }),
+          })),
     );
   }
 
