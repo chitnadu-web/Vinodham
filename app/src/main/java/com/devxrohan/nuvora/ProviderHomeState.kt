@@ -58,9 +58,16 @@ internal class ProviderHomeCache(
                 titles.put(JSONObject().put("name", title.name).put("url", title.url)
                     .put("poster", title.poster).put("posterHeaders", JSONObject(title.posterHeaders)).put("kind", title.kind.name).put("year", title.year).put("contentType", title.contentType))
             }
-            limited.put(JSONObject().put("id", row.id).put("name", row.name).put("titles", titles))
+            limited.put(
+                JSONObject()
+                    .put("id", row.id)
+                    .put("name", row.name)
+                    .put("requestSection", row.requestSection)
+                    .put("hasNext", row.hasNext)
+                    .put("titles", titles),
+            )
         }
-        val record = JSONObject().put("modified", modifiedMs).put("at", entry.writtenMs).put("rows", limited).put("schema", 2).toString()
+        val record = JSONObject().put("modified", modifiedMs).put("at", entry.writtenMs).put("rows", limited).put("schema", 3).toString()
         if (record.length > 512 * 1024) return
         val editor = disk.edit()
         val existing = disk.all
@@ -77,14 +84,24 @@ internal class ProviderHomeCache(
         val json = JSONObject(raw)
         val modified = json.optLong("modified")
         val written = json.optLong("at")
-        if (json.optInt("schema") != 2) return null
+        if (json.optInt("schema") != 3) return null
         if (modified != versionOf(provider) || clock() - written !in 0..86_400_000L) return null
         val rows = json.objects("rows").map { row ->
-            ProviderSection(row.getString("name"), row.objects("titles").map { title ->
-                ProviderTitle(provider, title.getString("name"), title.getString("url"), title.text("poster"),
-                    MediaKind.from(title.text("kind")), title.optInt("year").takeIf { it > 0 }, title.text("contentType"),
-                    title.stringMap("posterHeaders"))
-            }, row.getString("id"))
+            val name = row.getString("name")
+            val reqSection = row.text("requestSection")
+            val hasNext = row.optBoolean("hasNext", false)
+            ProviderSection(
+                name = name,
+                titles = row.objects("titles").map { title ->
+                    ProviderTitle(provider, title.getString("name"), title.getString("url"), title.text("poster"),
+                        MediaKind.from(title.text("kind")), title.optInt("year").takeIf { it > 0 }, title.text("contentType"),
+                        title.stringMap("posterHeaders"))
+                },
+                id = row.getString("id"),
+                requestSection = reqSection,
+                hasNext = hasNext,
+                pageSources = listOf(SectionPageSource(provider, reqSection, name, hasNext)),
+            )
         }
         Entry(modified, written, rows).takeIf { rows.isNotEmpty() }
     }.getOrNull()

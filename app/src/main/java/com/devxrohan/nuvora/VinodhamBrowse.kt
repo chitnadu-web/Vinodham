@@ -1,5 +1,6 @@
 package com.devxrohan.nuvora
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -12,7 +13,13 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -29,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -77,22 +85,42 @@ internal data class ContentRows(
     val hasSources get() = providers.isNotEmpty()
 }
 
-/** One catalogue merged from every installed source, so source names never appear. */
+private data class MergedSectionBucket(
+    val displayName: String,
+    val titles: MutableList<ProviderTitle> = mutableListOf(),
+    val sources: MutableList<SectionPageSource> = mutableListOf(),
+)
+
+/** One catalogue merged from every installed source, preserving per-provider pagination sources. */
 private fun mergeRows(
     providers: List<ProviderRef>,
     results: Map<String, List<ProviderSection>>,
     area: ContentArea,
     ticked: Map<File, Set<ContentArea>>,
 ): List<ProviderSection> {
-    val merged = LinkedHashMap<String, Pair<String, MutableList<ProviderTitle>>>()
+    val merged = LinkedHashMap<String, MergedSectionBucket>()
     for (provider in providers) for (section in results[provider.key].orEmpty()) {
         val titles = section.titles.filter { it.listedIn(area, ticked[provider.file].orEmpty()) }
         if (titles.isEmpty()) continue
         val name = section.name.replace(provider.name, "", ignoreCase = true)
             .trim(' ', '-', '|', ':', '•').ifBlank { area.label }
-        merged.getOrPut(name.lowercase()) { name to mutableListOf() }.second.addAll(titles)
+        val bucket = merged.getOrPut(name.lowercase()) { MergedSectionBucket(name) }
+        bucket.titles.addAll(titles)
+        val sectionSources = section.pageSources.ifEmpty {
+            listOf(SectionPageSource(provider, section.requestSection, section.name, section.hasNext))
+        }
+        bucket.sources.addAll(sectionSources)
     }
-    return merged.map { (id, row) -> ProviderSection(row.first, row.second.distinctBy(ProviderTitle::key), id) }
+    return merged.map { (id, bucket) ->
+        val distinctSources = bucket.sources.distinctBy(SectionPageSource::key)
+        ProviderSection(
+            name = bucket.displayName,
+            titles = bucket.titles.distinctBy(ProviderTitle::key),
+            id = id,
+            hasNext = distinctSources.any(SectionPageSource::hasNext),
+            pageSources = distinctSources,
+        )
+    }
 }
 
 @Composable
@@ -211,10 +239,63 @@ internal fun VinodhamBrowseScreen(
         }
         searching = false
     }
-    val rows = remember(content.rows, wanted) {
-        if (wanted.isEmpty()) content.rows else content.rows.mapNotNull { row ->
-            row.copy(titles = row.titles.filter { title -> wanted.any { title.isIn(it, row.name) } })
-                .takeIf { it.titles.isNotEmpty() }
+    val scope = rememberCoroutineScope()
+    val sectionPages = remember(area, retry) { mutableStateMapOf<String, CloudStreamPagination.SectionState>() }
+    LaunchedEffect(content.rows) {
+        content.rows.forEach { row ->
+            sectionPages[row.id] = CloudStreamPagination.syncCursors(sectionPages[row.id], row)
+        }
+    }
+
+    fun loadNextPage(section: ProviderSection) {
+        val current = CloudStreamPagination.syncCursors(sectionPages[section.id], section)
+        if (current.loadingMore || !current.hasMore) return
+        val activeCursors = current.cursors.filter(CloudStreamPagination.SourceCursor::canLoadMore)
+        if (activeCursors.isEmpty()) return
+
+        sectionPages[section.id] = current.copy(loadingMore = true, error = null)
+        val baseKeys = section.titles.mapTo(HashSet()) { it.key }
+        scope.launch {
+            var nextState = sectionPages[section.id] ?: current.copy(loadingMore = true, error = null)
+            var lastError: String? = null
+            var anySucceeded = false
+            for (cursor in activeCursors) {
+                try {
+                    val reply = catalog.homePage(
+                        provider = cursor.source.provider,
+                        requestSection = cursor.source.requestSection,
+                        sectionName = cursor.source.displayName,
+                        page = cursor.nextPage,
+                    )
+                    val matchingTitles = reply.titles.filter(content.belongs)
+                    val (updated, _) = CloudStreamPagination.applyPageResult(
+                        state = nextState,
+                        sourceKey = cursor.source.key,
+                        existingKeys = baseKeys,
+                        fetched = matchingTitles,
+                        reportedHasNext = reply.hasNext,
+                    )
+                    nextState = updated
+                    anySucceeded = true
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    lastError = providerFailureMessage(failure)
+                }
+            }
+            sectionPages[section.id] = nextState.copy(
+                loadingMore = false,
+                error = if (anySucceeded) null else (lastError ?: "Couldn't load more titles"),
+            )
+        }
+    }
+
+    val rows = remember(content.rows, wanted, sectionPages.toMap()) {
+        content.rows.mapNotNull { row ->
+            val extra = sectionPages[row.id]?.extraTitles.orEmpty()
+            val combined = if (extra.isEmpty()) row.titles else (row.titles + extra).distinctBy(ProviderTitle::key)
+            val filtered = if (wanted.isEmpty()) combined else combined.filter { title -> wanted.any { title.isIn(it, row.name) } }
+            if (filtered.isEmpty()) null else row.copy(titles = filtered)
         }
     }
     val more = remember(rows, found) {
@@ -230,8 +311,28 @@ internal fun VinodhamBrowseScreen(
         sections.flatMap { it.titles }.distinctBy(ProviderTitle::key).take(6)
     }
     val showHero = heroActions != null && heroTitles.isNotEmpty()
+    var expandedSectionId by rememberSaveable(area) { mutableStateOf<String?>(null) }
+    val expandedSection = expandedSectionId?.let { id -> sections.firstOrNull { it.id == id } }
 
     val horizontalPad = if (remote) 24.dp else 16.dp
+
+    if (expandedSection != null) {
+        val pager = sectionPages[expandedSection.id] ?: CloudStreamPagination.SectionState(expandedSection.id)
+        BackHandler { expandedSectionId = null }
+        ExpandedCategoryGrid(
+            section = expandedSection,
+            pager = pager,
+            artwork = artwork,
+            catalog = catalog,
+            tmdbKey = tmdbKey,
+            remote = remote,
+            horizontalPad = horizontalPad,
+            onBack = { expandedSectionId = null },
+            onLoadMore = { loadNextPage(expandedSection) },
+            onOpen = open,
+        )
+        return
+    }
 
     LazyColumn(
         Modifier.fillMaxSize().background(Color.Transparent),
@@ -261,14 +362,72 @@ internal fun VinodhamBrowseScreen(
         item(key = "continue") { continueWatching() }
 
         items(sections, key = { "row:${it.id}" }) { section ->
-            ProviderBrowseSection(section.name) {
+            val pager = sectionPages[section.id] ?: CloudStreamPagination.SectionState(section.id)
+            val rowState = rememberLazyListState()
+            LaunchedEffect(rowState, section.titles.size, pager.hasMore, pager.loadingMore, pager.error) {
+                snapshotFlow { rowState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+                    .distinctUntilChanged()
+                    .collect { lastVisible ->
+                        if (CloudStreamPagination.shouldPrefetchNextPage(
+                                lastVisibleIndex = lastVisible,
+                                totalItemsCount = section.titles.size,
+                                threshold = 4,
+                                hasMore = pager.hasMore,
+                                loadingMore = pager.loadingMore,
+                                hasError = pager.error != null,
+                            )
+                        ) {
+                            loadNextPage(section)
+                        }
+                    }
+            }
+            ProviderBrowseSection(
+                title = section.name,
+                expand = if (section.pageSources.isNotEmpty() || section.titles.size > 6) {
+                    { expandedSectionId = section.id }
+                } else null,
+            ) {
                 LazyRow(
                     Modifier.focusGroup(),
+                    state = rowState,
                     contentPadding = PaddingValues(horizontal = horizontalPad),
                     horizontalArrangement = Arrangement.spacedBy(if (remote) 14.dp else 12.dp),
                 ) {
                     items(section.titles, key = ProviderTitle::key) { title ->
                         ProviderPoster(title, artwork, catalog, catalogCard = true, tmdbKey = tmdbKey) { open(title) }
+                    }
+                    if (pager.loadingMore) {
+                        item(key = "loading-more:${section.id}") {
+                            Box(
+                                Modifier.width(88.dp).height(if (remote) 210.dp else 190.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(
+                                    Modifier.size(26.dp),
+                                    color = VinodhamColors.Amber,
+                                    strokeWidth = 2.5.dp,
+                                )
+                            }
+                        }
+                    } else if (pager.error != null && pager.hasMore) {
+                        item(key = "retry-more:${section.id}") {
+                            Surface(
+                                onClick = { loadNextPage(section) },
+                                shape = RoundedCornerShape(12.dp),
+                                color = VinodhamColors.SurfaceCard,
+                                border = BorderStroke(1.dp, VinodhamColors.Border),
+                                modifier = Modifier.width(120.dp).height(if (remote) 210.dp else 190.dp).tvFocusHighlight(RoundedCornerShape(12.dp)),
+                            ) {
+                                Column(
+                                    Modifier.fillMaxSize().padding(10.dp),
+                                    verticalArrangement = Arrangement.Center,
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Text("Retry", color = VinodhamColors.TextPrimary, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    Text("Load more", color = VinodhamColors.TextMuted, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -305,6 +464,107 @@ internal fun VinodhamBrowseScreen(
                     },
                     retry = { retry++ },
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExpandedCategoryGrid(
+    section: ProviderSection,
+    pager: CloudStreamPagination.SectionState,
+    artwork: TmdbService,
+    catalog: ProviderCatalog,
+    tmdbKey: String,
+    remote: Boolean,
+    horizontalPad: androidx.compose.ui.unit.Dp,
+    onBack: () -> Unit,
+    onLoadMore: () -> Unit,
+    onOpen: (ProviderTitle) -> Unit,
+) {
+    val gridState = rememberLazyGridState()
+    val posterWidth = if (remote) televisionBrowseMetrics().posterWidth else 132.dp
+    LaunchedEffect(gridState, section.titles.size, pager.hasMore, pager.loadingMore, pager.error) {
+        snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+            .distinctUntilChanged()
+            .collect { lastVisible ->
+                if (CloudStreamPagination.shouldPrefetchNextPage(
+                        lastVisibleIndex = lastVisible,
+                        totalItemsCount = section.titles.size,
+                        threshold = 8,
+                        hasMore = pager.hasMore,
+                        loadingMore = pager.loadingMore,
+                        hasError = pager.error != null,
+                    )
+                ) {
+                    onLoadMore()
+                }
+            }
+    }
+
+    Column(Modifier.fillMaxSize().background(Color.Transparent)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = horizontalPad, vertical = if (remote) 8.dp else 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Surface(
+                onClick = onBack,
+                shape = RoundedCornerShape(50),
+                color = VinodhamColors.GlassBar,
+                border = BorderStroke(1.dp, VinodhamColors.Border),
+                modifier = Modifier.tvFocusHighlight(RoundedCornerShape(50)),
+            ) {
+                Text(
+                    "← Back",
+                    color = VinodhamColors.TextPrimary,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
+            Text(
+                section.name,
+                style = if (remote) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = VinodhamColors.TextPrimary,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                "${section.titles.size}${if (pager.hasMore) "+" else ""}",
+                style = MaterialTheme.typography.labelMedium,
+                color = VinodhamColors.TextMuted,
+            )
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(posterWidth),
+            state = gridState,
+            modifier = Modifier.fillMaxSize().focusGroup(),
+            contentPadding = PaddingValues(start = horizontalPad, end = horizontalPad, top = 6.dp, bottom = if (remote) 28.dp else 96.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (remote) 14.dp else 12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (remote) 16.dp else 14.dp),
+        ) {
+            items(section.titles, key = ProviderTitle::key) { title ->
+                ProviderPoster(title, artwork, catalog, catalogCard = true, tmdbKey = tmdbKey) { onOpen(title) }
+            }
+            if (pager.loadingMore) {
+                item(key = "grid-loading-more", span = { GridItemSpan(maxLineSpan) }) {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 18.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(28.dp), color = VinodhamColors.Amber, strokeWidth = 2.5.dp)
+                    }
+                }
+            } else if (pager.error != null && pager.hasMore) {
+                item(key = "grid-retry-more", span = { GridItemSpan(maxLineSpan) }) {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                        Button(
+                            onClick = onLoadMore,
+                            colors = ButtonDefaults.buttonColors(containerColor = VinodhamColors.Crimson, contentColor = Color.White),
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier.tvFocusHighlight(RoundedCornerShape(50)),
+                        ) {
+                            Text("Retry loading more", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
             }
         }
     }

@@ -442,7 +442,13 @@ class Engine(
                     api.getMainPage(page, MainPageRequest(data.name, data.data, data.horizontalImages))
                 }
                 response?.items?.forEach { list ->
-                    sections += mapOf("name" to list.name, "items" to list.list.map(Mappers::searchItem))
+                    sections += mapOf(
+                        "name" to list.name,
+                        "requestSection" to data.name,
+                        "hasNext" to response.hasNext,
+                        "page" to page,
+                        "items" to list.list.map(Mappers::searchItem),
+                    )
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled

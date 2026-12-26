@@ -49,7 +49,29 @@ private fun JSONObject.providerReleaseYear(): Int? =
         .mapNotNull { key -> text(key)?.let { releaseYearPattern.find(it)?.value?.toInt() } }
         .firstOrNull()
 
-internal data class ProviderSection(val name: String, val titles: List<ProviderTitle>, val id: String = name)
+internal data class SectionPageSource(
+    val provider: ProviderRef,
+    val requestSection: String?,
+    val displayName: String,
+    val hasNext: Boolean = false,
+) {
+    val key: String get() = "${provider.key}|${requestSection.orEmpty()}|$displayName"
+}
+
+internal data class ProviderSection(
+    val name: String,
+    val titles: List<ProviderTitle>,
+    val id: String = name,
+    val requestSection: String? = null,
+    val hasNext: Boolean = false,
+    val pageSources: List<SectionPageSource> = emptyList(),
+)
+
+internal data class ProviderPageResult(
+    val titles: List<ProviderTitle>,
+    val hasNext: Boolean,
+)
+
 internal data class ProviderTitleDetail(val title: ProviderTitle, val item: MediaItem, val movieData: String?)
 
 internal class ProviderCatalog(
@@ -70,6 +92,7 @@ internal class ProviderCatalog(
     private val posterRequests = RequestCoalescer<ProviderRequest, List<ArtworkCandidate>>()
     private val posterFallbacks = android.util.LruCache<ProviderRequest, Timed<List<ArtworkCandidate>>>(120)
     private val posterSlots = Semaphore(2)
+    private val homePageRequests = RequestCoalescer<ProviderRequest, ProviderPageResult>()
     private val searches = RequestCoalescer<ProviderRequest, List<ProviderTitle>>()
     private val searchCache = android.util.LruCache<ProviderRequest, Timed<List<ProviderTitle>>>(120)
     private val linkRequests = RequestCoalescer<ProviderRequest, List<StreamResult>>()
@@ -129,6 +152,7 @@ internal class ProviderCatalog(
         val modifiedMs = versionOf(provider)
         val sections = collectProviderHome(provider.homeSections, onSections, provider.sequentialHomeDelayMs) { section ->
             val replies = objectCall("mainPage", provider.params().apply {
+                put("page", 1)
                 if (section != null) put("section", section)
                 put("allowVerificationPage", refresh)
             })
@@ -136,8 +160,17 @@ internal class ProviderCatalog(
             val rows = replies.mapNotNull { row ->
                 if (row.text("error") != null) return@mapNotNull null
                 val name = row.text("name") ?: section ?: provider.name
+                val reqSection = row.text("requestSection") ?: section
+                val hasNext = row.optBoolean("hasNext", false)
                 val titles = row.objects("items").mapNotNull { title(provider, it, allowMissingName = true) }
-                if (titles.isEmpty()) null else ProviderSection(name, titles)
+                if (titles.isEmpty()) null else ProviderSection(
+                    name = name,
+                    titles = titles,
+                    id = name,
+                    requestSection = reqSection,
+                    hasNext = hasNext,
+                    pageSources = listOf(SectionPageSource(provider, reqSection, name, hasNext)),
+                )
             }
             val failures = replies.mapNotNull { row ->
                 row.text("error")?.let { providerFailureMessage(it, row.text("errorType")) }
@@ -146,6 +179,43 @@ internal class ProviderCatalog(
         }
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { homeCache.write(provider, sections, modifiedMs) }
         return sections
+    }
+
+    /** Loads a subsequent page (page >= 2) for a single CloudStream mainPage section, coalescing duplicate requests. */
+    suspend fun homePage(
+        provider: ProviderRef,
+        requestSection: String?,
+        sectionName: String,
+        page: Int,
+    ): ProviderPageResult {
+        if (!provider.hasHome || page < 1) return ProviderPageResult(emptyList(), hasNext = false)
+        val reqKey = ProviderRequest(provider.key, versionOf(provider), "${requestSection.orEmpty()}|$sectionName|$page")
+        return homePageRequests.await(reqKey) {
+            val replies = objectCall("mainPage", provider.params().apply {
+                put("page", page)
+                if (requestSection != null) put("section", requestSection)
+                put("allowVerificationPage", false)
+            }).objects("sections")
+            val okRows = replies.filter { it.text("error") == null }
+            if (okRows.isEmpty()) {
+                val err = replies.firstNotNullOfOrNull { row ->
+                    row.text("error")?.let { providerFailureMessage(it, row.text("errorType")) }
+                }
+                if (err != null) throw IOException(err)
+                return@await ProviderPageResult(emptyList(), hasNext = false)
+            }
+            val matching = okRows.filter { row ->
+                val n = row.text("name")
+                val r = row.text("requestSection")
+                (sectionName.isNotBlank() && n.equals(sectionName, ignoreCase = true)) ||
+                    (requestSection != null && r.equals(requestSection, ignoreCase = true))
+            }.ifEmpty { okRows }
+            val titles = matching.flatMap { row ->
+                row.objects("items").mapNotNull { title(provider, it, allowMissingName = true) }
+            }.distinctBy(ProviderTitle::key)
+            val hasNext = matching.any { it.optBoolean("hasNext", false) } && titles.isNotEmpty()
+            ProviderPageResult(titles, hasNext)
+        }
     }
 
     suspend fun diagnosticHome(provider: ProviderRef): List<ProviderTitle> {
