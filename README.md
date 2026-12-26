@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="app/src/main/res/drawable-nodpi/vinodham_mark.png" width="128" alt="Vinodham app icon">
+  <img src="app/src/main/res/drawable-nodpi/vinodham_logo.png" width="128" alt="Vinodham app icon">
 </p>
 
 <h1 align="center">Vinodham</h1>
