@@ -207,6 +207,7 @@ internal fun ProviderBrowseScreen(
         }
         lastRefresh = retry
     }
+    val searchScope = rememberCoroutineScope()
     val searchPages = remember(term, selectedFilter, retry, chosenProviders, scopedProvider) {
         mutableStateMapOf<String, CloudStreamPagination.SectionState>()
     }
@@ -223,7 +224,7 @@ internal fun ProviderBrowseScreen(
         val activeFilter = selectedFilter
         searchPages[section.id] = current.copy(loadingMore = true, error = null)
         val baseKeys = section.titles.mapTo(HashSet()) { it.key }
-        browseScope.launch {
+        searchScope.launch {
             var nextState = searchPages[section.id] ?: current.copy(loadingMore = true, error = null)
             var lastError: String? = null
             var anySucceeded = false
