@@ -110,4 +110,34 @@ class CloudStreamPaginationTest {
         assertFalse(CloudStreamPagination.shouldPrefetchNextPage(lastVisibleIndex = 19, totalItemsCount = 20, threshold = 4, hasMore = true, loadingMore = false, hasError = true))
         assertFalse(CloudStreamPagination.shouldPrefetchNextPage(lastVisibleIndex = 19, totalItemsCount = 20, threshold = 4, hasMore = false, loadingMore = false, hasError = false))
     }
+
+    @Test
+    fun searchPagination_appendsWithoutDuplicatesAndResetsOnNewQuery() {
+        val p = provider("SearchProvider")
+        val src = SectionPageSource(p, requestSection = null, displayName = p.name, hasNext = true)
+        val query1Page1 = listOf(title(p, 10), title(p, 11))
+        val query1Section = ProviderSection(p.name, query1Page1, id = p.key, hasNext = true, pageSources = listOf(src))
+        val base1 = query1Page1.map { it.key }.toSet()
+
+        var state = CloudStreamPagination.syncCursors(null, query1Section)
+        val (afterP2, added2) = CloudStreamPagination.applyPageResult(
+            state = state,
+            sourceKey = src.key,
+            existingKeys = base1,
+            fetched = listOf(title(p, 11), title(p, 12), title(p, 13)),
+            reportedHasNext = true,
+        )
+        state = afterP2
+        assertEquals(2, added2)
+        assertEquals(3, state.cursors.single().nextPage)
+        assertEquals(listOf("Movie 12", "Movie 13"), state.extraTitles.map { it.name })
+
+        // New search query resets pagination state back to page 2
+        val query2Page1 = listOf(title(p, 99))
+        val query2Section = ProviderSection(p.name, query2Page1, id = p.key, hasNext = true, pageSources = listOf(src))
+        val resetState = CloudStreamPagination.syncCursors(null, query2Section)
+        assertTrue(resetState.extraTitles.isEmpty())
+        assertEquals(2, resetState.cursors.single().nextPage)
+        assertTrue(resetState.hasMore)
+    }
 }

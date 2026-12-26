@@ -93,8 +93,8 @@ internal class ProviderCatalog(
     private val posterFallbacks = android.util.LruCache<ProviderRequest, Timed<List<ArtworkCandidate>>>(120)
     private val posterSlots = Semaphore(2)
     private val homePageRequests = RequestCoalescer<ProviderRequest, ProviderPageResult>()
-    private val searches = RequestCoalescer<ProviderRequest, List<ProviderTitle>>()
-    private val searchCache = android.util.LruCache<ProviderRequest, Timed<List<ProviderTitle>>>(120)
+    private val searches = RequestCoalescer<ProviderRequest, ProviderPageResult>()
+    private val searchCache = android.util.LruCache<ProviderRequest, Timed<ProviderPageResult>>(120)
     private val linkRequests = RequestCoalescer<ProviderRequest, List<StreamResult>>()
     private val linkCache = android.util.LruCache<ProviderRequest, Timed<List<StreamResult>>>(65)
     private val emptySources = android.util.LruCache<ProviderRequest, Long>(65)
@@ -229,19 +229,32 @@ internal class ProviderCatalog(
             .distinctBy(ProviderTitle::key)
     }
 
-    suspend fun search(provider: ProviderRef, query: String, refresh: Boolean = false): List<ProviderTitle> {
-        val key = ProviderRequest(provider.key, versionOf(provider), query.trim())
+    suspend fun searchPage(
+        provider: ProviderRef,
+        query: String,
+        page: Int = 1,
+        refresh: Boolean = false,
+    ): ProviderPageResult {
+        if (page < 1) return ProviderPageResult(emptyList(), hasNext = false)
+        val cleanQuery = query.trim()
+        val key = ProviderRequest(provider.key, versionOf(provider), "$cleanQuery|$page")
         return searches.await(key) {
             val now = android.os.SystemClock.elapsedRealtime()
             if (refresh) searchCache.remove(key)
-            searchCache.get(key)?.takeIf { it.until > now }?.result ?: objectCall("search",
-                provider.params().put("query", key.value))
-                .objects("items").mapNotNull { title(provider, it) }.distinctBy(ProviderTitle::key)
-                .rankSearchTitles(query, ProviderTitle::name).also { results ->
-                    searchCache.put(key, Timed(now + if (results.isEmpty()) 20_000 else 120_000, results))
+            searchCache.get(key)?.takeIf { it.until > now }?.result ?: run {
+                val reply = objectCall("search", provider.params().put("query", cleanQuery).put("page", page))
+                val rawItems = reply.objects("items").mapNotNull { title(provider, it) }.distinctBy(ProviderTitle::key)
+                val items = if (page == 1) rawItems.rankSearchTitles(query, ProviderTitle::name) else rawItems
+                val hasNext = reply.optBoolean("hasNext", false) && items.isNotEmpty()
+                ProviderPageResult(items, hasNext).also { result ->
+                    searchCache.put(key, Timed(now + if (result.titles.isEmpty()) 20_000 else 120_000, result))
                 }
+            }
         }
     }
+
+    suspend fun search(provider: ProviderRef, query: String, refresh: Boolean = false): List<ProviderTitle> =
+        searchPage(provider, query, page = 1, refresh = refresh).titles
 
     private val titleMatches = android.util.LruCache<ProviderMatchKey, List<ProviderTitle>>(32)
 
@@ -269,7 +282,7 @@ internal class ProviderCatalog(
                     launch {
                         gate.withPermit {
                             val found = try {
-                                kotlinx.coroutines.withTimeoutOrNull(8_000L) { search(provider, query) }
+                                kotlinx.coroutines.withTimeoutOrNull(8_000L) { searchPage(provider, query, page = 1) }
                                     ?: throw java.io.IOException("Provider search timed out")
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
@@ -277,7 +290,16 @@ internal class ProviderCatalog(
                                 onFailure(index, provider, providerFailureMessage(error))
                                 return@withPermit
                             }
-                            onResult(index, ProviderSection(provider.name, found, provider.key))
+                            onResult(
+                                index,
+                                ProviderSection(
+                                    name = provider.name,
+                                    titles = found.titles,
+                                    id = provider.key,
+                                    hasNext = found.hasNext,
+                                    pageSources = listOf(SectionPageSource(provider, null, provider.name, found.hasNext)),
+                                ),
+                            )
                         }
                     }
                 }

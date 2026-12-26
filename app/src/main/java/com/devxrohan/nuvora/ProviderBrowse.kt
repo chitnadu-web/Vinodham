@@ -207,8 +207,62 @@ internal fun ProviderBrowseScreen(
         }
         lastRefresh = retry
     }
+    val searchPages = remember(term, selectedFilter, retry, chosenProviders, scopedProvider) {
+        mutableStateMapOf<String, CloudStreamPagination.SectionState>()
+    }
+    var searchSession by remember { mutableIntStateOf(0) }
+
+    fun loadMoreSearch(section: ProviderSection) {
+        val current = CloudStreamPagination.syncCursors(searchPages[section.id], section)
+        if (current.loadingMore || !current.hasMore) return
+        val activeCursors = current.cursors.filter(CloudStreamPagination.SourceCursor::canLoadMore)
+        if (activeCursors.isEmpty()) return
+
+        val expectedSession = searchSession
+        val queryTerm = term
+        val activeFilter = selectedFilter
+        searchPages[section.id] = current.copy(loadingMore = true, error = null)
+        val baseKeys = section.titles.mapTo(HashSet()) { it.key }
+        browseScope.launch {
+            var nextState = searchPages[section.id] ?: current.copy(loadingMore = true, error = null)
+            var lastError: String? = null
+            var anySucceeded = false
+            for (cursor in activeCursors) {
+                try {
+                    val reply = catalog.searchPage(
+                        provider = cursor.source.provider,
+                        query = queryTerm,
+                        page = cursor.nextPage,
+                    )
+                    if (searchSession != expectedSession) return@launch
+                    val filteredTitles = reply.titles.filter { activeFilter.accepts(it.kind, it.contentType) }
+                    val (updated, _) = CloudStreamPagination.applyPageResult(
+                        state = nextState,
+                        sourceKey = cursor.source.key,
+                        existingKeys = baseKeys,
+                        fetched = filteredTitles,
+                        reportedHasNext = reply.hasNext,
+                    )
+                    nextState = updated
+                    anySucceeded = true
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    lastError = providerFailureMessage(failure)
+                }
+            }
+            if (searchSession != expectedSession) return@launch
+            searchPages[section.id] = nextState.copy(
+                loadingMore = false,
+                error = if (anySucceeded) null else (lastError ?: "Couldn't load more results"),
+            )
+        }
+    }
+
     LaunchedEffect(catalog, providers, scopedProvider, chosenProviders, term, search, retry, selectedFilter, addons, nuvioKey, ready) {
         if (!search || !ready) return@LaunchedEffect
+        searchSession++
+        searchPages.clear()
         providerResults = RankedProviderSearch(emptyList(), emptyList())
         extraRows = emptyList()
         searchIssues = emptyList()
@@ -242,7 +296,9 @@ internal fun ProviderBrowseScreen(
                         answered++
                         val filtered = section.titles.filter { selectedFilter.accepts(it.kind, it.contentType) }
                         if (filtered.isNotEmpty()) {
-                            completed[index] = section.copy(titles = filtered)
+                            val filteredSection = section.copy(titles = filtered)
+                            completed[index] = filteredSection
+                            searchPages[section.id] = CloudStreamPagination.syncCursors(searchPages[section.id], filteredSection)
                             providerResults = rankProviderSearch(term, completed.values, priority)
                         }
                     }
@@ -465,9 +521,24 @@ internal fun ProviderBrowseScreen(
                                 val section = providersByKey[key]
                                 val rowFocus = firstMatchFocus.takeIf { bestMatches.isEmpty() && key == keys.first() }
                                 if (section != null) {
+                                    val pager = searchPages[section.id] ?: CloudStreamPagination.syncCursors(null, section)
+                                    val combinedTitles = remember(section.titles, pager.extraTitles) {
+                                        if (pager.extraTitles.isEmpty()) section.titles.distinctBy(ProviderTitle::key)
+                                        else (section.titles + pager.extraTitles).distinctBy(ProviderTitle::key)
+                                    }
                                     val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
-                                    SearchResultShelf("Results", null, section.titles.distinctBy(ProviderTitle::key),
-                                        ProviderTitle::key, rowState, firstFocus = rowFocus) { title, modifier ->
+                                    SearchResultShelf(
+                                        title = "Results",
+                                        source = null,
+                                        results = combinedTitles,
+                                        itemKey = ProviderTitle::key,
+                                        state = rowState,
+                                        firstFocus = rowFocus,
+                                        hasMore = pager.hasMore,
+                                        loadingMore = pager.loadingMore,
+                                        error = pager.error,
+                                        onLoadMore = { loadMoreSearch(section) },
+                                    ) { title, modifier ->
                                         ProviderPoster(title, artwork, catalog, modifier, catalogCard = true, tmdbKey = tmdbKey) {
                                             suggestionPanel = false
                                             searchHistory.record(term)
