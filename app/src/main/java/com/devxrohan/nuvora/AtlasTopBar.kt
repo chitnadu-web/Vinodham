@@ -12,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -249,18 +250,34 @@ private fun AtlasNavPill(
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(50)
+    var focused by remember { mutableStateOf(false) }
+    val bgColor = when {
+        focused -> VinodhamColors.Amber
+        selected -> VinodhamColors.Crimson
+        else -> Color.Transparent
+    }
+    val fgColor = when {
+        focused -> Color(0xFF0A1220)
+        selected -> Color.White
+        else -> VinodhamColors.TextMuted
+    }
+    val border = when {
+        focused -> BorderStroke(2.dp, Color.White)
+        selected -> BorderStroke(1.dp, VinodhamColors.CrimsonBright.copy(alpha = 0.6f))
+        else -> null
+    }
     Surface(
         onClick = onClick,
         shape = shape,
-        color = if (selected) VinodhamColors.Crimson else Color.Transparent,
-        contentColor = if (selected) Color.White else VinodhamColors.TextMuted,
-        border = if (selected) BorderStroke(1.dp, VinodhamColors.CrimsonBright.copy(alpha = 0.6f)) else null,
-        modifier = Modifier.tvFocusHighlight(shape),
+        color = bgColor,
+        contentColor = fgColor,
+        border = border,
+        modifier = Modifier.onFocusChanged { focused = it.isFocused },
     ) {
         Text(
             label,
             style = MaterialTheme.typography.labelLarge,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            fontWeight = if (selected || focused) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
             modifier = Modifier.padding(horizontal = if (compact) 11.dp else 16.dp, vertical = 7.dp),
         )

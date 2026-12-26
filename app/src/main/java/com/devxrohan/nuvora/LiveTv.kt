@@ -946,15 +946,16 @@ internal fun ChannelCard(
         shape = shape,
         color = if (focused) VinodhamColors.SurfaceElevated else VinodhamColors.SurfaceCard,
         border = BorderStroke(
-            width = if (focused) 1.5.dp else 1.dp,
-            color = if (focused) Color.White.copy(alpha = 0.85f) else VinodhamColors.Border,
+            width = if (focused) 2.dp else 1.dp,
+            color = if (focused) Color.White.copy(alpha = 0.92f) else VinodhamColors.Border,
         ),
         modifier = modifier
             .fillMaxWidth()
+            .height(if (remote) 74.dp else 78.dp)
             .onFocusChanged { focused = it.isFocused },
     ) {
         Row(
-            Modifier.padding(if (remote) 8.dp else 12.dp),
+            Modifier.fillMaxSize().padding(horizontal = if (remote) 10.dp else 12.dp, vertical = if (remote) 6.dp else 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
