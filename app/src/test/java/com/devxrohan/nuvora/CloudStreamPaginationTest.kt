@@ -140,4 +140,34 @@ class CloudStreamPaginationTest {
         assertEquals(2, resetState.cursors.single().nextPage)
         assertTrue(resetState.hasMore)
     }
+
+    @Test
+    fun collectProviderHome_preservesHasNextAndPageSources() = kotlinx.coroutines.runBlocking {
+        val p = provider("India4Movies")
+        val src = SectionPageSource(p, requestSection = "Latest Releases", displayName = "Latest Releases", hasNext = true)
+        val merged = collectProviderHome(
+            sections = listOf("Latest Releases"),
+            publish = {},
+            sequentialDelayMs = null,
+        ) { sectionName ->
+            ProviderHomeReply(
+                rows = listOf(
+                    ProviderSection(
+                        name = "Latest Releases",
+                        titles = listOf(title(p, 1), title(p, 2)),
+                        id = "Latest Releases",
+                        requestSection = sectionName,
+                        hasNext = true,
+                        pageSources = listOf(src),
+                    ),
+                ),
+            )
+        }
+        assertEquals(1, merged.size)
+        val row = merged.single()
+        assertTrue(row.hasNext)
+        assertEquals("Latest Releases", row.requestSection)
+        assertEquals(1, row.pageSources.size)
+        assertTrue(row.pageSources.single().hasNext)
+    }
 }

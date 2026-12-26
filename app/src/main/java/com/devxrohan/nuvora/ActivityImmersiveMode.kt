@@ -2,6 +2,8 @@ package com.devxrohan.nuvora
 
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.os.Build
+import android.view.WindowManager
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.DisposableEffect
@@ -27,10 +29,22 @@ internal fun ActivityImmersiveMode(enabled: Boolean) {
         val previous = ViewCompat.getRootWindowInsets(view)
         val visible = (if (previous?.isVisible(status) != false) status else 0) or
             (if (previous?.isVisible(navigation) != false) navigation else 0)
+        val previousCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes.layoutInDisplayCutoutMode.also {
+                window.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+        } else 0
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())
         onDispose {
             controller.systemBarsBehavior = behavior
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                window.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode = previousCutoutMode
+                }
+            }
             if (visible != 0) controller.show(visible)
         }
     }

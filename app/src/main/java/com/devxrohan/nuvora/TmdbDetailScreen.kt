@@ -153,10 +153,6 @@ internal fun TmdbDetailDialog(
                 else DetailPlayButton(resumePlayback, play = playAction)
                 if (!series) {
                     DetailWatchProgress(resumePlayback)
-                    val movieEntry = downloadEntries.findForItem(current.toMediaItem().url)
-                    DetailDownloadButton(movieEntry, onStart = { requestDownload(current, null) },
-                        onManage = { manageId = it.id }, onProgress = { progressId = it.id },
-                        modifier = if (television) Modifier.widthIn(min = 150.dp) else Modifier.fillMaxWidth())
                 }
             }
         }
@@ -332,10 +328,7 @@ private fun LazyListScope.tmdbEpisodeRows(
         Box(Modifier.padding(horizontal = inset)) {
             DetailEpisodeRow("${episode.number}. ${episode.name}", episode.still, episode.runtime, catalog,
                 play = { play(selection) }, watchHistory = watchHistory(episode.number),
-                focusKey = "${season.number}:${episode.number}") {
-                DetailDownloadButton(entry, onStart = { download(selection) }, onManage = onManage,
-                    onProgress = onProgress, iconOnly = true)
-            }
+                focusKey = "${season.number}:${episode.number}") {}
         }
     }
 }

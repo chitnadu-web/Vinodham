@@ -35,7 +35,16 @@ internal suspend fun collectProviderHome(
             val merged = replies.asSequence().takeWhile { it != null }.filterNotNull()
                 .flatMap { it.rows.asSequence() }
                 .groupBy(ProviderSection::name).map { (name, matches) ->
-                    ProviderSection(name, matches.flatMap(ProviderSection::titles).distinctBy(ProviderTitle::key))
+                    val distinctSources = matches.flatMap(ProviderSection::pageSources).distinctBy(SectionPageSource::key)
+                    val hasNext = matches.any(ProviderSection::hasNext) || distinctSources.any(SectionPageSource::hasNext)
+                    ProviderSection(
+                        name = name,
+                        titles = matches.flatMap(ProviderSection::titles).distinctBy(ProviderTitle::key),
+                        id = matches.first().id,
+                        requestSection = matches.firstNotNullOfOrNull(ProviderSection::requestSection),
+                        hasNext = hasNext,
+                        pageSources = distinctSources,
+                    )
                 }
             if (merged != current) {
                 current = merged

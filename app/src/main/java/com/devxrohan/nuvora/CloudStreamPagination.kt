@@ -37,7 +37,12 @@ internal object CloudStreamPagination {
     fun syncCursors(existing: SectionState?, section: ProviderSection): SectionState {
         val existingByKey = existing?.cursors?.associateBy { it.source.key }.orEmpty()
         val syncedCursors = section.pageSources.distinctBy(SectionPageSource::key).map { src ->
-            existingByKey[src.key] ?: SourceCursor(source = src, nextPage = 2, hasNext = src.hasNext)
+            val prev = existingByKey[src.key]
+            when {
+                prev == null -> SourceCursor(source = src, nextPage = 2, hasNext = src.hasNext)
+                prev.nextPage == 2 && !prev.hasNext && src.hasNext -> prev.copy(source = src, hasNext = true)
+                else -> prev
+            }
         }
         return (existing ?: SectionState(section.id)).copy(cursors = syncedCursors)
     }

@@ -2272,10 +2272,10 @@ internal fun PlaybackScreen(
                             },
                         )
                     }
-                    if (!remote) action(R.drawable.ic_player_lock, "Lock") { controlsLocked = true }
                     action(R.drawable.ic_player_resize, "Resize") {
                         fitIndex = (fitIndex + 1) % ResizeMode.entries.size
                         val fit = ResizeMode.entries[fitIndex]
+                        settingsRepository.setResizeMode(fit)
                         command { player.setFit(fit.vlcFit) }
                         gestureStatus.show(fit.label)
                     }

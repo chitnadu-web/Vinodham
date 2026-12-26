@@ -58,7 +58,7 @@ internal data class SettingsState(
     val qualityFilter: QualityFilterMode = QualityFilterMode.any,
     val audioLanguage: String = "",
     val subtitlesOff: Boolean = false,
-    val resizeMode: ResizeMode = ResizeMode.Fit,
+    val resizeMode: ResizeMode = ResizeMode.Zoom,
     val videoDecoding: DecoderMode = DecoderMode.Automatic,
     val audioDecoding: DecoderMode = DecoderMode.Automatic,
     val preferredPlayerId: String? = null,
@@ -245,7 +245,7 @@ internal class SettingsRepository(context: Context) {
             ?: QualityFilterMode.any,
         audioLanguage = preferences.getString("preferred_audio_language", "").orEmpty(),
         subtitlesOff = preferences.getBoolean("subtitle_default_off", false),
-        resizeMode = ResizeMode.entries.firstOrNull { it.name == preferences.getString("player_default_resize", null) } ?: ResizeMode.Fit,
+        resizeMode = ResizeMode.entries.firstOrNull { it.name == preferences.getString("player_default_resize", null) } ?: ResizeMode.Zoom,
         videoDecoding = DecoderMode.entries.firstOrNull { it.name == preferences.getString("player_video_decoder", null) }
             ?: if (preferences.getBoolean("player_hw_dec", true)) DecoderMode.Automatic else DecoderMode.SoftwareThenHardware,
         audioDecoding = DecoderMode.entries.firstOrNull { it.name == preferences.getString("player_audio_decoder", null) }

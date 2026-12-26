@@ -3,6 +3,7 @@ package com.devxrohan.nuvora
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -633,56 +634,98 @@ internal fun LiveTvScreen(
         runCatching { returnFocusRequester.requestFocus() }
     }
 
+    val browseTotalCount = remember(
+        channelsRef, selectedCountryName, selectedCountry, isFavorites, isRecent, isSportsBrowse,
+        showLanguageBar, onlyCategories, only, favIds, recentIds,
+    ) {
+        val base = channelsRef.items
+        when {
+            isFavorites -> base.count { ch ->
+                LiveTvMemory.channelId(ch) in favIds || ch.alternates.any { LiveTvMemory.channelId(it) in favIds }
+            }
+            isRecent -> {
+                val byId = HashMap<String, LiveChannel>(base.size)
+                for (ch in base) {
+                    byId[LiveTvMemory.channelId(ch)] = ch
+                    for (alt in ch.alternates) byId[LiveTvMemory.channelId(alt)] = ch
+                }
+                recentIds.mapNotNull { byId[it] }.distinctBy { it.key }.size
+            }
+            isSportsBrowse -> base.size
+            else -> base
+                .filter { channel ->
+                    if (selectedCountry != null) channel.matchesCountry(selectedCountry) || channel.alternates.any { it.matchesCountry(selectedCountry) }
+                    else true
+                }
+                .filter { channel ->
+                    if (!showLanguageBar) true
+                    else onlyCategories.isEmpty() || onlyCategories.any { c -> channel.inCategory(c) || channel.alternates.any { it.inCategory(c) } }
+                }
+                .filter { channel ->
+                    if (!showLanguageBar) true
+                    else only.isEmpty() ||
+                        channel.inCategory(SPORTS) || channel.alternates.any { it.inCategory(SPORTS) } ||
+                        only.any { l -> channel.inCategory(l) || channel.alternates.any { it.inCategory(l) } }
+                }
+                .size
+        }
+    }
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    val showSearchBar = searchOpen || search.isNotEmpty()
+    if (showSearchBar) {
+        BackHandler {
+            search = ""
+            searchOpen = false
+        }
+    }
+
     Column(
         Modifier
             .fillMaxSize()
             .padding(horizontal = if (remote) 24.dp else 16.dp),
-        verticalArrangement = Arrangement.spacedBy(if (remote) 6.dp else 10.dp),
+        verticalArrangement = Arrangement.spacedBy(if (remote) 6.dp else 8.dp),
     ) {
-        Row(
-            Modifier.fillMaxWidth().padding(top = if (remote) 0.dp else 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        "Live TV",
-                        style = if (remote) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = VinodhamColors.TextPrimary,
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Box(Modifier.size(6.dp).background(VinodhamColors.LiveDot, CircleShape))
-                        Text(
-                            "${visible.size}",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = VinodhamColors.TextMuted,
-                        )
+        Spacer(Modifier.height(if (remote) 2.dp else 4.dp))
+        FilterRow(
+            label = "Browse",
+            options = topTabs,
+            selected = selectedCountryName,
+            showAll = false,
+            leading = {
+                InlineSearchPill(active = showSearchBar) {
+                    if (showSearchBar) {
+                        search = ""
+                        searchOpen = false
+                    } else {
+                        searchOpen = true
                     }
                 }
-            }
-            Spacer(Modifier.weight(1f))
-            Box(Modifier.widthIn(min = 180.dp, max = if (remote) 320.dp else 240.dp)) {
+            },
+            labelFor = { tab ->
+                if (tab == selectedCountryName) "$tab · $browseTotalCount" else tab
+            },
+        ) {
+            if (it != null) selectedCountryName = it
+        }
+        if (showSearchBar) {
+            Box(Modifier.fillMaxWidth().widthIn(max = if (remote) 420.dp else 600.dp)) {
                 CatalogSearchBox(
-                    query = search, label = "Search channels", requester = searchFocus, autoFocus = false,
+                    query = search, label = "Search channels", requester = searchFocus, autoFocus = searchOpen,
                     change = { search = it }, submit = { search = it.trim(); focus.clearFocus() }, options = null,
                     filtered = false, recents = emptyList(), suggestions = emptyList(), clearHistory = {},
                 )
             }
         }
-        FilterRow("Browse", topTabs, selectedCountryName, showAll = false) {
-            if (it != null) selectedCountryName = it
-        }
         if (showLanguageBar) {
-            FilterRow("Category", categories, category) { category = it }
+            FilterRow(
+                label = "Category",
+                options = categories,
+                selected = category,
+                allLabel = if (category == null) "All · ${visible.size}" else "All",
+                labelFor = { cat ->
+                    if (cat == category) "$cat · ${visible.size}" else cat
+                },
+            ) { category = it }
         }
         if (failed.isNotEmpty()) {
             val reasons = failed.map { it.substringAfterLast(" (").removeSuffix(")") }.distinct().joinToString()
@@ -785,6 +828,9 @@ internal fun FilterRow(
     options: List<String>,
     selected: String?,
     showAll: Boolean = true,
+    allLabel: String = "All",
+    leading: (@Composable () -> Unit)? = null,
+    labelFor: (String) -> String = { it },
     onSelect: (String?) -> Unit,
 ) {
     LazyRow(
@@ -800,13 +846,54 @@ internal fun FilterRow(
                 modifier = Modifier.padding(end = 4.dp),
             )
         }
+        if (leading != null) {
+            item(key = "leading-action") { leading() }
+        }
         if (showAll) {
             item {
-                VinodhamFilterPill("All", selected == null) { onSelect(null) }
+                VinodhamFilterPill(allLabel, selected == null) { onSelect(null) }
             }
         }
         items(options) { option ->
-            VinodhamFilterPill(option, selected == option) { onSelect(option) }
+            VinodhamFilterPill(labelFor(option), selected == option) { onSelect(option) }
+        }
+    }
+}
+
+@Composable
+internal fun InlineSearchPill(active: Boolean, onClick: () -> Unit) {
+    val remote = usesTelevisionLayout()
+    val shape = RoundedCornerShape(50)
+    Surface(
+        onClick = onClick,
+        shape = shape,
+        color = if (active) VinodhamColors.Crimson else VinodhamColors.GlassBar,
+        contentColor = if (active) Color.White else VinodhamColors.TextPrimary,
+        border = BorderStroke(
+            1.dp,
+            if (active) VinodhamColors.CrimsonBright else VinodhamColors.Border,
+        ),
+        modifier = Modifier.tvFocusHighlight(shape),
+    ) {
+        Row(
+            Modifier.padding(
+                horizontal = if (remote) 10.dp else 12.dp,
+                vertical = if (remote) 4.dp else 7.dp,
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(
+                painterResource(R.drawable.ic_nav_search),
+                contentDescription = "Search",
+                tint = if (active) Color.White else VinodhamColors.TextPrimary,
+                modifier = Modifier.size(if (remote) 14.dp else 16.dp),
+            )
+            Text(
+                "Search",
+                style = if (remote) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Medium,
+            )
         }
     }
 }

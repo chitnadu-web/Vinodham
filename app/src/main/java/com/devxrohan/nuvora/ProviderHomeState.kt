@@ -67,7 +67,7 @@ internal class ProviderHomeCache(
                     .put("titles", titles),
             )
         }
-        val record = JSONObject().put("modified", modifiedMs).put("at", entry.writtenMs).put("rows", limited).put("schema", 3).toString()
+        val record = JSONObject().put("modified", modifiedMs).put("at", entry.writtenMs).put("rows", limited).put("schema", 4).toString()
         if (record.length > 512 * 1024) return
         val editor = disk.edit()
         val existing = disk.all
@@ -84,7 +84,7 @@ internal class ProviderHomeCache(
         val json = JSONObject(raw)
         val modified = json.optLong("modified")
         val written = json.optLong("at")
-        if (json.optInt("schema") != 3) return null
+        if (json.optInt("schema") != 4) return null
         if (modified != versionOf(provider) || clock() - written !in 0..86_400_000L) return null
         val rows = json.objects("rows").map { row ->
             val name = row.getString("name")
