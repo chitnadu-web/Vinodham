@@ -27,15 +27,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -311,12 +313,16 @@ internal fun VinodhamBrowseScreen(
     artwork: TmdbService,
     tmdbKey: String,
     heroActions: HeroActions<ProviderTitle>? = null,
-    onSearch: (() -> Unit)? = null,
     continueWatching: @Composable () -> Unit,
     open: (ProviderTitle) -> Unit,
 ) {
     val remote = usesTelevisionLayout()
+    val focus = LocalFocusManager.current
+    val searchFocus = remember { FocusRequester() }
     var retry by rememberSaveable { mutableIntStateOf(0) }
+    var searchQuery by rememberSaveable(area) { mutableStateOf("") }
+    val activeQuery = searchQuery.trim()
+    val isSearchingMovies = activeQuery.isNotEmpty()
     val content = rememberContentRows(store, catalog, area, retry)
     var picked by rememberSaveable(area) { mutableStateOf<String?>(null) }
     // Movies are controlled by Movie plugin selection and optional Supabase movieLanguages config.
@@ -335,6 +341,101 @@ internal fun VinodhamBrowseScreen(
     LaunchedEffect(content.rows) {
         content.rows.forEach { row ->
             sectionPages[row.id] = CloudStreamPagination.syncCursors(sectionPages[row.id], row)
+        }
+    }
+
+    // Inline movie-only search (searches only movie plugins assigned to this PIN, never Live TV).
+    var searchLoading by remember { mutableStateOf(false) }
+    var searchBaseSections by remember { mutableStateOf(emptyList<ProviderSection>()) }
+    var searchSession by remember { mutableIntStateOf(0) }
+    val searchPages = remember(area, activeQuery, retry) {
+        mutableStateMapOf<String, CloudStreamPagination.SectionState>()
+    }
+    LaunchedEffect(activeQuery, content.providers, area, retry) {
+        val session = ++searchSession
+        searchBaseSections = emptyList()
+        searchPages.clear()
+        if (activeQuery.length < 2 || content.providers.isEmpty()) {
+            searchLoading = false
+            return@LaunchedEffect
+        }
+        delay(280)
+        if (searchSession != session) return@LaunchedEffect
+        searchLoading = true
+        val foundByProvider = LinkedHashMap<String, ProviderSection>()
+        try {
+            catalog.searchAll(content.providers, activeQuery) { provider, section ->
+                if (searchSession != session) return@searchAll
+                val moviesOnly = section.titles.filter(content.belongs).distinctBy(ProviderTitle::key)
+                if (moviesOnly.isEmpty()) return@searchAll
+                val sectionId = "movie-search:${provider.key}"
+                val sources = section.pageSources.ifEmpty {
+                    listOf(SectionPageSource(provider, activeQuery, provider.name, section.hasNext))
+                }
+                val entry = ProviderSection(
+                    name = provider.name,
+                    titles = moviesOnly,
+                    id = sectionId,
+                    hasNext = sources.any(SectionPageSource::hasNext),
+                    pageSources = sources,
+                )
+                foundByProvider[provider.key] = entry
+                searchPages[sectionId] = CloudStreamPagination.syncCursors(searchPages[sectionId], entry)
+                searchBaseSections = content.providers.mapNotNull { foundByProvider[it.key] }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // One broken provider must not cancel search across the others.
+        }
+        if (searchSession == session) {
+            searchLoading = false
+        }
+    }
+
+    fun loadMoreMovieSearch(section: ProviderSection) {
+        val current = CloudStreamPagination.syncCursors(searchPages[section.id], section)
+        if (current.loadingMore || !current.hasMore) return
+        val activeCursors = current.cursors.filter(CloudStreamPagination.SourceCursor::canLoadMore)
+        if (activeCursors.isEmpty()) return
+
+        val expectedSession = searchSession
+        val queryTerm = activeQuery
+        searchPages[section.id] = current.copy(loadingMore = true, error = null)
+        val baseKeys = section.titles.mapTo(HashSet()) { it.key }
+        scope.launch {
+            var nextState = searchPages[section.id] ?: current.copy(loadingMore = true, error = null)
+            var lastError: String? = null
+            var anySucceeded = false
+            for (cursor in activeCursors) {
+                try {
+                    val reply = catalog.searchPage(
+                        provider = cursor.source.provider,
+                        query = queryTerm,
+                        page = cursor.nextPage,
+                    )
+                    if (searchSession != expectedSession) return@launch
+                    val matchingTitles = reply.titles.filter(content.belongs)
+                    val (updated, _) = CloudStreamPagination.applyPageResult(
+                        state = nextState,
+                        sourceKey = cursor.source.key,
+                        existingKeys = baseKeys,
+                        fetched = matchingTitles,
+                        reportedHasNext = reply.hasNext,
+                    )
+                    nextState = updated
+                    anySucceeded = true
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    lastError = providerFailureMessage(failure)
+                }
+            }
+            if (searchSession != expectedSession) return@launch
+            searchPages[section.id] = nextState.copy(
+                loadingMore = false,
+                error = if (anySucceeded) null else (lastError ?: "Couldn't load more results"),
+            )
         }
     }
 
@@ -381,7 +482,7 @@ internal fun VinodhamBrowseScreen(
         }
     }
 
-    val sections = remember(content.rows, content.repoLanguages, wanted, sectionPages.toMap()) {
+    val browseSections = remember(content.rows, content.repoLanguages, wanted, sectionPages.toMap()) {
         val filteredRows = content.rows.mapNotNull { row ->
             val extra = sectionPages[row.id]?.extraTitles.orEmpty()
             val combined = if (extra.isEmpty()) row.titles else (row.titles + extra).distinctBy(ProviderTitle::key)
@@ -414,18 +515,30 @@ internal fun VinodhamBrowseScreen(
             }
         }
     }
-    val loading = content.loading
-    val heroTitles = remember(sections) {
-        sections.flatMap { it.titles }.distinctBy(ProviderTitle::key).take(6)
+    val searchSections = remember(searchBaseSections, searchPages.toMap()) {
+        searchBaseSections.map { section ->
+            val extra = searchPages[section.id]?.extraTitles.orEmpty()
+            if (extra.isEmpty()) section
+            else section.copy(titles = (section.titles + extra).distinctBy(ProviderTitle::key))
+        }
     }
-    val showHero = heroActions != null && heroTitles.isNotEmpty()
+    val sections = if (isSearchingMovies) searchSections else browseSections
+    val loading = if (isSearchingMovies) searchLoading else content.loading
+    val heroTitles = remember(browseSections) {
+        browseSections.flatMap { it.titles }.distinctBy(ProviderTitle::key).take(6)
+    }
+    val showHero = !isSearchingMovies && heroActions != null && heroTitles.isNotEmpty()
     var expandedSectionId by rememberSaveable(area) { mutableStateOf<String?>(null) }
     val expandedSection = expandedSectionId?.let { id -> sections.firstOrNull { it.id == id } }
 
     val horizontalPad = if (remote) 24.dp else 16.dp
 
     if (expandedSection != null) {
-        val pager = sectionPages[expandedSection.id] ?: CloudStreamPagination.SectionState(expandedSection.id)
+        val pager = if (isSearchingMovies) {
+            searchPages[expandedSection.id] ?: CloudStreamPagination.SectionState(expandedSection.id)
+        } else {
+            sectionPages[expandedSection.id] ?: CloudStreamPagination.SectionState(expandedSection.id)
+        }
         BackHandler { expandedSectionId = null }
         ExpandedCategoryGrid(
             section = expandedSection,
@@ -436,17 +549,64 @@ internal fun VinodhamBrowseScreen(
             remote = remote,
             horizontalPad = horizontalPad,
             onBack = { expandedSectionId = null },
-            onLoadMore = { loadNextPage(expandedSection) },
+            onLoadMore = {
+                if (isSearchingMovies) loadMoreMovieSearch(expandedSection) else loadNextPage(expandedSection)
+            },
             onOpen = open,
         )
         return
     }
 
+    if (isSearchingMovies) {
+        BackHandler { searchQuery = "" }
+    }
+
     LazyColumn(
         Modifier.fillMaxSize().background(Color.Transparent),
         contentPadding = PaddingValues(top = if (remote) 4.dp else 8.dp, bottom = if (remote) 28.dp else 96.dp),
-        verticalArrangement = Arrangement.spacedBy(if (remote) 14.dp else 18.dp),
+        verticalArrangement = Arrangement.spacedBy(if (remote) 12.dp else 16.dp),
     ) {
+        // Unified header matching Live TV: title on the left, inline search box on the right.
+        item(key = "header") {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = horizontalPad, top = if (remote) 0.dp else 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    area.label,
+                    style = if (remote) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = VinodhamColors.TextPrimary,
+                )
+                Spacer(Modifier.weight(1f))
+                Box(Modifier.widthIn(min = 180.dp, max = if (remote) 320.dp else 240.dp)) {
+                    CatalogSearchBox(
+                        query = searchQuery,
+                        label = "Search ${area.label.lowercase()}",
+                        requester = searchFocus,
+                        autoFocus = false,
+                        change = { searchQuery = it },
+                        submit = { searchQuery = it.trim(); focus.clearFocus() },
+                        options = null,
+                        filtered = false,
+                        recents = emptyList(),
+                        suggestions = emptyList(),
+                        clearHistory = {},
+                    )
+                }
+            }
+        }
+
+        if (!isSearchingMovies) {
+            // Full-width Language filter bar so pills are never covered or cut off.
+            item(key = "languages") {
+                Box(Modifier.fillMaxWidth().padding(horizontal = horizontalPad)) {
+                    FilterRow("Language", languages, language) { picked = it }
+                }
+            }
+        }
+
         if (showHero && heroActions != null) {
             item(key = "hero") {
                 Box(
@@ -461,51 +621,16 @@ internal fun VinodhamBrowseScreen(
             }
         }
 
-        item(key = "languages") {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = horizontalPad),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Box(Modifier.weight(1f)) {
-                    FilterRow("Language", languages, language) { picked = it }
-                }
-                if (onSearch != null) {
-                    val searchShape = RoundedCornerShape(50)
-                    Surface(
-                        onClick = onSearch,
-                        shape = searchShape,
-                        color = VinodhamColors.GlassBar,
-                        border = BorderStroke(1.dp, VinodhamColors.Border),
-                        modifier = Modifier.tvFocusHighlight(searchShape),
-                    ) {
-                        Row(
-                            Modifier.padding(horizontal = if (remote) 12.dp else 10.dp, vertical = if (remote) 5.dp else 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(
-                                painterResource(R.drawable.ic_nav_search),
-                                contentDescription = "Search movies",
-                                tint = VinodhamColors.TextPrimary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                "Search movies",
-                                style = if (remote) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Medium,
-                                color = VinodhamColors.TextPrimary,
-                            )
-                        }
-                    }
-                }
-            }
+        if (!isSearchingMovies) {
+            item(key = "continue") { continueWatching() }
         }
 
-        item(key = "continue") { continueWatching() }
-
         items(sections, key = { "row:${it.id}" }) { section ->
-            val pager = sectionPages[section.id] ?: CloudStreamPagination.SectionState(section.id)
+            val pager = if (isSearchingMovies) {
+                searchPages[section.id] ?: CloudStreamPagination.SectionState(section.id)
+            } else {
+                sectionPages[section.id] ?: CloudStreamPagination.SectionState(section.id)
+            }
             val rowState = rememberLazyListState()
             LaunchedEffect(rowState, section.titles.size, pager.hasMore, pager.loadingMore, pager.error) {
                 snapshotFlow { rowState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
@@ -520,7 +645,7 @@ internal fun VinodhamBrowseScreen(
                                 hasError = pager.error != null,
                             )
                         ) {
-                            loadNextPage(section)
+                            if (isSearchingMovies) loadMoreMovieSearch(section) else loadNextPage(section)
                         }
                     }
             }
@@ -555,7 +680,9 @@ internal fun VinodhamBrowseScreen(
                     } else if (pager.error != null && pager.hasMore) {
                         item(key = "retry-more:${section.id}") {
                             Surface(
-                                onClick = { loadNextPage(section) },
+                                onClick = {
+                                    if (isSearchingMovies) loadMoreMovieSearch(section) else loadNextPage(section)
+                                },
                                 shape = RoundedCornerShape(12.dp),
                                 color = VinodhamColors.SurfaceCard,
                                 border = BorderStroke(1.dp, VinodhamColors.Border),
@@ -589,6 +716,20 @@ internal fun VinodhamBrowseScreen(
                         strokeWidth = 2.5.dp,
                     )
                 }
+            }
+        } else if (isSearchingMovies && activeQuery.length < 2) {
+            item(key = "search-hint") {
+                BrowseEmptyState(
+                    title = "Type at least 2 letters to search ${area.label.lowercase()}",
+                    subtitle = "Searches only your assigned ${area.label.lowercase()} sources.",
+                )
+            }
+        } else if (isSearchingMovies && sections.isEmpty()) {
+            item(key = "no-search-results") {
+                BrowseEmptyState(
+                    title = "No ${area.label.lowercase()} found for \"$activeQuery\"",
+                    subtitle = "Try a different title or check the spelling.",
+                )
             }
         } else if (wanted.isNotEmpty() && content.rows.isNotEmpty() && sections.isEmpty()) {
             item(key = "no-language") {

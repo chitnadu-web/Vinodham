@@ -1195,7 +1195,6 @@ private fun NuvoraApp(settings: SettingsState, repository: SettingsRepository, c
                                     }.take(30)
                                     VinodhamBrowseScreen(area, providers, providerCatalog, catalog, settings.tmdbKey,
                                         heroActions = providerHero,
-                                        onSearch = { pick(Destination.Search) },
                                         continueWatching = {
                                             if (recent.isNotEmpty()) CatalogContinueWatchingShelf(recent, catalog, ::resumeHistory,
                                                 remove = { history.remove(it.item.url) },
