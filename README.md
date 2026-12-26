@@ -1,142 +1,91 @@
 <p align="center">
-  <img src="app/src/main/res/drawable-xxxhdpi/nuvora_brand_mark.png" width="88" alt="Nuvora app icon">
+  <img src="app/src/main/res/drawable-xxxhdpi/nuvora_brand_mark.png" width="96" alt="Vinodham app icon">
 </p>
 
-<h1 align="center">Nuvora</h1>
+<h1 align="center">Vinodham</h1>
 
-<p align="center">A native media center for Android and Android TV.</p>
+<p align="center">A native Live TV &amp; Movies streaming app for Android, Android TV, and Amazon Fire TV Stick, backed by a secure Supabase Admin Portal.</p>
 
 <p align="center">
-  <a href="https://devxrohan.github.io/Nuvora/">Download</a> ·
-  <a href="https://github.com/devxrohan/Nuvora/releases">Releases</a> ·
+  <a href="https://github.com/chitnadu-web/Vinodham/releases">Releases</a> ·
   <a href="#features">Features</a> ·
-  <a href="#getting-started">Getting started</a> ·
-  <a href="#build-from-source">Build from source</a> ·
-  <a href="#supported-languages">Languages</a> ·
-  <a href="#contributing">Contributing</a> ·
-  <a href="#special-thanks">Special thanks</a>
+  <a href="#supported-devices--apks">Supported Devices</a> ·
+  <a href="#admin-portal--supabase-backend">Admin Portal</a> ·
+  <a href="#build-from-source">Build from Source</a> ·
+  <a href="#license">License</a>
 </p>
+
+---
 
 ## About
 
-Nuvora brings browsing, extension management, and playback together in one Android app. The mobile layout is designed for touch, and the TV layout puts remote navigation and clear focus states first.
+**Vinodham** brings Live TV (M3U playlists + CloudStream live plugins) and Movies (CloudStream movie plugins) together in one fast, remote-friendly Android application. It automatically detects phone vs. TV layouts with full D-pad navigation, focus restoration, and edge-to-edge fullscreen playback.
 
-Catalogs and playback sources come from the integrations you configure.
+All users, countries, languages, playlists, CloudStream repositories, and app updates are managed centrally from the **Vinodham Admin Portal** and enforced server-side in **Supabase**.
+
+---
 
 ## Features
 
-| Area | What you can do |
+| Area | Highlights |
 | --- | --- |
-| **Home and Explore** | Choose a provider for Home, browse catalog rows in Explore, and open a full grid from any supported row. |
-| **Search** | Get title suggestions, revisit recent searches, and narrow results by provider and media type. |
-| **Library** | Save titles to your watchlist, resume from Continue Watching, and see progress on individual episodes. |
-| **Player** | Switch sources, audio tracks, and subtitles. Use touch controls on mobile and remote-friendly controls on TV. |
-| **Downloads** | Queue downloads on Android mobile and play saved files offline. |
-| **Extensions** | Manage CloudStream-compatible extensions, Nuvio plugins, and Stremio add-ons. Check for provider extension updates manually or let Nuvora check at startup. |
+| **Live TV** | Browse by **Favorites**, **Recent**, **Sports**, and admin-configured countries (e.g. **India**, **Australia**) with live channel counts directly on active pills, inline channel search, automatic duplicate-channel merging into switchable stream sources, and a remote-friendly in-player channel drawer. |
+| **Movies** | Browse CloudStream movie catalogs with automatic infinite-scroll pagination across categories and search results, language pills integrated with movie-only search, Continue Watching, and full-screen category grids (**View all**). |
+| **Dual-Engine Player** | Powered by **LibVLC** and **AndroidX Media3 (ExoPlayer)** with Adaptive Bitrate (ABR) streaming up to 4K, edge-to-edge display cutout fullscreen, persistent **Fit / Zoom / Stretch** resize modes, source switching, and audio/subtitle track selection. |
+| **PIN Access & Security** | 6-digit PIN login with one-way bcrypt hashing, per-user device limits (concurrency-safe activation), expiry dates, and strict server-side catalog enforcement (`vin_get_catalog`). |
+| **Admin Portal** | Desktop-first web dashboard (`admin/`) with strict CSP (no inline scripts or styles), 5 management sections, server-side SSRF-protected URL & `.cs3` plugin testing (`admin-test-url` Edge Function), direct `.m3u`/`.m3u8` file upload to Supabase Storage, and Audit & Health Logs. |
+| **App Updates** | Independent **64-bit (`arm64-v8a`)** and **32-bit (`armeabi-v7a`)** update channels managed from the Admin Portal with automatic device ABI detection. |
 
-## Getting started
+---
 
-The current builds require **Android 8.0 or later (API 26)** on phones, tablets, and compatible TVs. On first launch, choose your language and browse layout. Open **Settings** to manage integrations and playback preferences.
+## Supported Devices & APKs
 
-On Fire TV, check the Fire OS version for your model. Fire OS 6 uses Android 7.1 (API 25), and Fire OS 7 uses Android 9 (API 28). [Amazon Fire OS version guide](https://developer.amazon.com/docs/fire-tv/fire-os-overview)
+Vinodham requires **Android 8.0 or later (API 26)** and ships two architecture-specific APKs on every release in [GitHub Releases](https://github.com/chitnadu-web/Vinodham/releases):
 
-Published signed APKs are listed in [GitHub Releases](https://github.com/devxrohan/Nuvora/releases).
+- **`Vinodham-64bit.apk`** (`arm64-v8a`) — Android phones, tablets, Google TV, and 64-bit Android TV devices.
+- **`Vinodham-32bit.apk`** (`armeabi-v7a`) — Amazon Fire TV Stick (including Fire TV Stick 4K 2nd Gen / Fire OS 8) and 32-bit Android TV devices.
 
-Open **Settings → About → Check for updates** to see what's available.
+Open **Settings → Check for updates** inside the app to install the latest published build for your device's architecture.
 
-## Build from source
+---
 
-Use JDK 17 or newer and install Android SDK Platform 37, the Android NDK, and CMake. The project includes the Gradle Wrapper.
+## Admin Portal & Supabase Backend
+
+The repository includes the full backend and administration portal:
+
+- **Database migrations:** [`supabase/migrations/`](supabase/migrations/) (`001` through `011`), including bcrypt PIN storage, row-level security (RLS), PIN-scoped catalog RPCs, global country/language config, audit/error logging, and the `vin-m3u-playlists` Supabase Storage bucket.
+- **Edge Function:** [`supabase/functions/admin-test-url/`](supabase/functions/admin-test-url/) — admin-authenticated, SSRF-protected server-side testing for M3U playlists, CloudStream repositories, and `.cs3` plugin binaries.
+- **Web Admin Portal:** [`admin/`](admin/) (`index.html`, `styles.css`, `app.js`) — static frontend deployable to any static host (GitHub Pages, Cloudflare Pages, Netlify, Vercel, etc.) with five tabs:
+  1. **PINs & Users**
+  2. **Live TV – CloudStream**
+  3. **Live TV – M3U Playlists** (URL or direct `.m3u`/`.m3u8` file upload to Supabase Storage)
+  4. **Movies – CloudStream**
+  5. **App Updates** (separate 64-bit & 32-bit configurations)
+
+---
+
+## Build from Source
+
+Requires **JDK 17+**, **Android SDK**, **Android NDK**, and **CMake**. The repository includes the Gradle Wrapper.
+
+**macOS / Linux**
+
+```sh
+./gradlew :app:testDebugUnitTest :app:assembleDebug
+```
 
 **Windows**
 
 ```powershell
-.\gradlew.bat :app:assembleDebug
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
 ```
 
-**macOS and Linux**
+Architecture-specific APKs are written to `app/build/outputs/apk/debug/`. Keep any local signing or API settings in the git-ignored `local.properties` file.
 
-```sh
-./gradlew :app:assembleDebug
-```
+---
 
-Gradle writes the architecture-specific debug APKs to `app/build/outputs/apk/debug/`. Keep any local API configuration in the ignored `local.properties` file.
+## Credits & License
 
-## Supported languages
+Built on the open-source foundations of [Nuvora](https://github.com/devxrohan/Nuvora) and [CloudStream](https://github.com/recloudstream/cloudstream).
 
-Nuvora offers **43 interface language options**. The table measures coverage against the **382 translatable English string and plural resources** in this checkout. A resource counts toward a locale when its locale file supplies a nonempty value that differs from English. Shared wording, inherited translations, and text defined directly in code are outside this measure.
-
-<details>
-<summary>View translation coverage by language</summary>
-
-| Language | Locale | Localized resources | Coverage |
-| --- | --- | ---: | ---: |
-| English | en | 382/382 | 100.0% |
-| Arabic | ar | 172/382 | 45.0% |
-| Arabic (Levantine) | ar-apc | 172/382 | 45.0% |
-| Assamese | as | 168/382 | 44.0% |
-| Azerbaijani | az | 150/382 | 39.3% |
-| Belarusian | be | 168/382 | 44.0% |
-| Bengali | bn | 157/382 | 41.1% |
-| Bulgarian | bg | 169/382 | 44.2% |
-| Chinese (Simplified) | zh | 169/382 | 44.2% |
-| Chinese (Traditional) | zh-Hant | 170/382 | 44.5% |
-| Croatian | hr | 163/382 | 42.7% |
-| Czech | cs | 163/382 | 42.7% |
-| Dutch | nl | 144/382 | 37.7% |
-| French | fr | 208/382 | 54.5% |
-| German | de | 156/382 | 40.8% |
-| Greek | el | 163/382 | 42.7% |
-| Gujarati | gu | 140/382 | 36.6% |
-| Hebrew | he | 158/382 | 41.4% |
-| Hindi | hi | 323/382 | 84.6% |
-| Hungarian | hu | 163/382 | 42.7% |
-| Indonesian | id | 157/382 | 41.1% |
-| Italian | it | 156/382 | 40.8% |
-| Japanese | ja | 168/382 | 44.0% |
-| Kannada | kn | 158/382 | 41.4% |
-| Korean | ko | 170/382 | 44.5% |
-| Latvian | lv | 160/382 | 41.9% |
-| Macedonian | mk | 170/382 | 44.5% |
-| Malayalam | ml | 157/382 | 41.1% |
-| Marathi | mr | 139/382 | 36.4% |
-| Polish | pl | 163/382 | 42.7% |
-| Portuguese | pt | 157/382 | 41.1% |
-| Portuguese (Brazil) | pt-BR | 157/382 | 41.1% |
-| Punjabi | pa | 139/382 | 36.4% |
-| Romanian | ro | 156/382 | 40.8% |
-| Russian | ru | 171/382 | 44.8% |
-| Spanish | es | 215/382 | 56.3% |
-| Swedish | sv | 160/382 | 41.9% |
-| Tamil | ta | 169/382 | 44.2% |
-| Telugu | te | 139/382 | 36.4% |
-| Turkish | tr | 167/382 | 43.7% |
-| Ukrainian | uk | 170/382 | 44.5% |
-| Urdu | ur | 165/382 | 43.2% |
-| Vietnamese | vi | 163/382 | 42.7% |
-
-</details>
-
-## Contributing
-
-- Open an issue to discuss a new feature or a substantial behavior change.
-- Work on a branch and open a focused pull request against `main`. Describe the change, its motivation, and how you tested it.
-- Build the app with the Gradle Wrapper before submitting changes that affect the app. Keep local configuration and credentials outside commits.
-- For interface changes, include before-and-after screenshots. Check touch navigation on mobile and D-pad focus on TV when the change affects both layouts.
-- For translations, edit the relevant locale under `app/src/main/res` and preserve formatting placeholders and plural quantities.
-
-## Feedback
-
-When reporting a bug, include the Nuvora version, device model, Android version, active layout, and steps to reproduce it. [Open an issue](https://github.com/devxrohan/Nuvora/issues/new)
-
-## Special thanks
-
-**Nuvora would not exist without CloudStream, Nuvio, and Stremio.** Their maintainers and contributors made extensible media apps easier to build. Thank you for the work that made this project possible.
-
-- **CloudStream** for the extension APIs and the foundation for provider compatibility. [CloudStream project](https://github.com/recloudstream/cloudstream)
-- **Nuvio** for the plugin ecosystem and the work behind its Android integrations. [Nuvio project](https://github.com/NuvioMedia/NuvioTV)
-- **Stremio** for the add-on protocol and the public documentation that makes integrations possible. [Stremio Addon SDK](https://github.com/Stremio/stremio-addon-sdk)
-
-## License
-
-Nuvora is licensed under the GNU General Public License v3. See [LICENSE](LICENSE).
+Vinodham is licensed under the **GNU General Public License v3.0**. See [LICENSE](LICENSE) for details.
