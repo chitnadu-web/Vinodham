@@ -31,6 +31,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -364,10 +365,11 @@ internal fun VinodhamBrowseScreen(
         searchLoading = true
         val foundByProvider = LinkedHashMap<String, ProviderSection>()
         try {
-            catalog.searchAll(content.providers, activeQuery) { provider, section ->
+            catalog.searchAll(content.providers, activeQuery) { index, section ->
                 if (searchSession != session) return@searchAll
                 val moviesOnly = section.titles.filter(content.belongs).distinctBy(ProviderTitle::key)
                 if (moviesOnly.isEmpty()) return@searchAll
+                val provider = content.providers.getOrNull(index) ?: moviesOnly.first().provider
                 val sectionId = "movie-search:${provider.key}"
                 val sources = section.pageSources.ifEmpty {
                     listOf(SectionPageSource(provider, activeQuery, provider.name, section.hasNext))
@@ -569,7 +571,7 @@ internal fun VinodhamBrowseScreen(
         // Unified header matching Live TV: title on the left, inline search box on the right.
         item(key = "header") {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = horizontalPad, top = if (remote) 0.dp else 4.dp),
+                Modifier.fillMaxWidth().padding(start = horizontalPad, end = horizontalPad, top = if (remote) 0.dp else 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
