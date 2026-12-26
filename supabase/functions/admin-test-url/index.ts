@@ -237,7 +237,7 @@ async function validateCloudstream(url: string): Promise<{
   ok: boolean;
   repoName?: string;
   pluginCount: number;
-  plugins: Array<{ internalName: string; name: string; status: number }>;
+  plugins: Array<{ internalName: string; name: string; status: number; tvTypes: string[]; language: string }>;
   reason?: string;
 }> {
   const res = await safeFetchText(url, MAX_JSON_BYTES);
@@ -251,7 +251,7 @@ async function validateCloudstream(url: string): Promise<{
     return { ok: false, pluginCount: 0, plugins: [], reason: "Response is not valid JSON" };
   }
 
-  const pluginMap = new Map<string, { internalName: string; name: string; status: number }>();
+  const pluginMap = new Map<string, { internalName: string; name: string; status: number; tvTypes: string[]; language: string }>();
   const addPluginList = (arr: unknown) => {
     if (!Array.isArray(arr)) return;
     for (const item of arr) {
@@ -260,7 +260,9 @@ async function validateCloudstream(url: string): Promise<{
         const internalName = String(obj.internalName || obj.name || "").trim();
         const name = String(obj.name || internalName).trim();
         const status = Number(obj.status ?? 1);
-        if (internalName) pluginMap.set(internalName.toLowerCase(), { internalName, name, status });
+        const tvTypes = Array.isArray(obj.tvTypes) ? obj.tvTypes.map((t) => String(t).trim()).filter(Boolean) : [];
+        const language = String(obj.language || "").trim();
+        if (internalName) pluginMap.set(internalName.toLowerCase(), { internalName, name, status, tvTypes, language });
       }
     }
   };

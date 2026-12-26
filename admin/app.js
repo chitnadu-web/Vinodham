@@ -736,6 +736,37 @@ function renderPinEditor(pin) {
 /* ============================================================================
  * TABS 2 & 4 — CLOUDSTREAM MANAGER (Live TV vs Movies — strictly separate)
  * ============================================================================ */
+function parseRepoPlugins(rawList, isLive) {
+  const map = new Map();
+  for (const entry of rawList || []) {
+    const str = String(entry || "").trim();
+    if (!str) continue;
+    const idx = str.lastIndexOf("|");
+    const name = idx >= 0 ? str.slice(0, idx).trim() : str;
+    const tags = idx >= 0
+      ? str.slice(idx + 1).split(",").map((s) => s.trim().toLowerCase()).filter(Boolean)
+      : [isLive ? "live" : "movies"];
+    if (!name) continue;
+    const filtered = isLive ? tags.filter((t) => t === "live" || t === "sports") : ["movies"];
+    if (filtered.length > 0) map.set(name, new Set(filtered));
+  }
+  return map;
+}
+
+function serializeRepoPlugins(selectedMap, isLive) {
+  const out = [];
+  for (const [name, set] of selectedMap.entries()) {
+    if (!set || set.size === 0) continue;
+    if (isLive) {
+      const tags = ["live", "sports"].filter((t) => set.has(t));
+      if (tags.length) out.push(`${name}|${tags.join(",")}`);
+    } else if (set.has("movies")) {
+      out.push(`${name}|movies`);
+    }
+  }
+  return out;
+}
+
 function renderCloudstreamTab(repoType) {
   const isLive = repoType === "live";
   const title = isLive ? "Live TV – CloudStream" : "Movies – CloudStream";
@@ -756,7 +787,156 @@ function renderCloudstreamTab(repoType) {
   const descIn = h("input", { value: editingRepo?.description || "", placeholder: "Optional description" });
   const enabledIn = h("input", { type: "checkbox", checked: editingRepo ? !!editingRepo.enabled : true });
 
-  async function testAndSyncRepo(repo) {
+  // Inline plugin selection state for this form
+  const selectedMap = parseRepoPlugins(editingRepo?.plugins || [], isLive);
+  let loadedPlugins = (editingRepo?.plugins || []).map((entry) => {
+    const internalName = String(entry).split("|")[0].trim();
+    const savedMeta = data.plugins.find((p) => p.repo_id === editingRepo?.id && p.internal_name === internalName);
+    return {
+      internalName,
+      name: savedMeta?.display_name || internalName,
+      tvTypes: [],
+      language: savedMeta?.language || "",
+    };
+  }).filter((p) => p.internalName);
+  let pluginFilter = "";
+  let pluginsVerified = false;
+
+  const countBadge = h("span", { className: "badge" });
+  const pluginListEl = h("div", { className: "plugin-list" });
+  const filterIn = h("input", {
+    type: "search",
+    placeholder: "Filter by name, type or language…",
+    oninput: () => { pluginFilter = filterIn.value.trim().toLowerCase(); renderPluginList(); },
+  });
+
+  function updateSummaryBadge() {
+    if (isLive) {
+      let liveCount = 0;
+      let sportsCount = 0;
+      for (const set of selectedMap.values()) {
+        if (set.has("live")) liveCount++;
+        if (set.has("sports")) sportsCount++;
+      }
+      countBadge.textContent = `${liveCount} Live TV · ${sportsCount} Sports`;
+    } else {
+      let movieCount = 0;
+      for (const set of selectedMap.values()) {
+        if (set.has("movies")) movieCount++;
+      }
+      countBadge.textContent = `${movieCount} Selected`;
+    }
+  }
+
+  function renderPluginList() {
+    updateSummaryBadge();
+    if (!loadedPlugins.length) {
+      pluginListEl.replaceChildren(
+        h("div", { className: "muted mt-sm" }, "Paste a repository URL above and click Load Plugins to choose which plugins to install."),
+      );
+      return;
+    }
+    const visible = loadedPlugins.filter((p) => {
+      if (!pluginFilter) return true;
+      const hay = `${p.name} ${p.internalName} ${(p.tvTypes || []).join(" ")} ${p.language || ""}`.toLowerCase();
+      return hay.includes(pluginFilter);
+    });
+    if (!visible.length) {
+      pluginListEl.replaceChildren(h("div", { className: "muted mt-sm" }, "No plugins match your filter."));
+      return;
+    }
+
+    pluginListEl.replaceChildren(...visible.map((p) => {
+      const key = p.internalName;
+      const curSet = selectedMap.get(key) || new Set();
+      const subtitleParts = [];
+      if (p.tvTypes && p.tvTypes.length) subtitleParts.push(p.tvTypes.join(", "));
+      if (p.language) subtitleParts.push(p.language);
+
+      let controls;
+      if (isLive) {
+        const makeSectionCheck = (tag, label) => {
+          const cb = h("input", {
+            type: "checkbox",
+            checked: curSet.has(tag),
+            onchange: () => {
+              const s = selectedMap.get(key) || new Set();
+              if (cb.checked) s.add(tag); else s.delete(tag);
+              if (s.size) selectedMap.set(key, s); else selectedMap.delete(key);
+              updateSummaryBadge();
+            },
+          });
+          return h("label", { className: "check-pill" }, cb, label);
+        };
+        controls = h("div", { className: "actions" },
+          makeSectionCheck("live", "Live TV"),
+          makeSectionCheck("sports", "Sports"),
+        );
+      } else {
+        const cb = h("input", {
+          type: "checkbox",
+          checked: curSet.has("movies"),
+          onchange: () => {
+            if (cb.checked) selectedMap.set(key, new Set(["movies"]));
+            else selectedMap.delete(key);
+            updateSummaryBadge();
+          },
+        });
+        controls = h("label", { className: "check-pill" }, cb);
+      }
+
+      return h("div", { className: "plugin-row" },
+        h("div", {},
+          h("strong", {}, p.name || p.internalName),
+          subtitleParts.length ? h("div", { className: "muted" }, subtitleParts.join(" · ")) : null,
+        ),
+        controls,
+      );
+    }));
+  }
+
+  renderPluginList();
+
+  const loadBtn = h("button", {
+    type: "button",
+    className: "btn-primary",
+    onclick: action(async () => {
+      const u = urlIn.value.trim();
+      if (!u) throw new Error("Enter a Repository URL first.");
+      const res = await testUrlServerSide(u, "cloudstream");
+      if (!res.ok) throw new Error(res.error || "Could not load plugins from repository.");
+      loadedPlugins = res.plugins || [];
+      pluginsVerified = true;
+      if (!nameIn.value.trim() && res.repoName) nameIn.value = res.repoName;
+      renderPluginList();
+      toast(`Loaded ${loadedPlugins.length} plugin(s). Tick the ones you want and click Save.`);
+    }),
+  }, "Load Plugins");
+
+  const untickBtn = h("button", {
+    type: "button",
+    className: "btn-sm",
+    onclick: () => {
+      selectedMap.clear();
+      renderPluginList();
+    },
+  }, "Untick All");
+
+  const pluginPickerBox = h("div", { className: "plugin-picker" },
+    h("div", { className: "actions actions-between" },
+      h("div", {},
+        h("strong", {}, "Select Plugins"),
+        h("div", { className: "muted" }, isLive
+          ? "Tick Live TV for country/India channels, or Sports for dedicated Browse → Sports plugins. Unticked plugins are not installed."
+          : "Tick the movie plugins you want installed from this repository. Unticked plugins are not installed."),
+      ),
+      countBadge,
+    ),
+    h("div", { className: "toolbar mt-sm" }, filterIn, untickBtn),
+    pluginListEl,
+  );
+
+  async function testRepoHealth(repo) {
     const res = await testUrlServerSide(repo.url, "cloudstream");
     const now = new Date().toISOString();
     if (!res.ok) {
@@ -771,12 +951,7 @@ function renderCloudstreamTab(repoType) {
       toast(`Test failed: ${res.error || "Unknown error"}`, "error");
       return;
     }
-
-    const discovered = res.plugins || [];
-    const tag = isLive ? "live" : "movies";
-    const pluginEntries = discovered.map((p) => `${p.internalName}|${tag}`);
     await run(db.from("vin_repos").update({
-      plugins: pluginEntries,
       last_tested_at: now,
       last_ok_at: now,
       last_status: "ok",
@@ -784,64 +959,98 @@ function renderCloudstreamTab(repoType) {
       consecutive_failures: 0,
       updated_at: now,
     }).eq("id", repo.id));
-
-    for (const p of discovered) {
-      await run(db.from("vin_plugins").upsert({
-        repo_id: repo.id,
-        plugin_type: repoType,
-        internal_name: p.internalName,
-        display_name: p.name || p.internalName,
-        country: repo.country || "",
-        language: repo.language || "English",
-        last_refresh_status: "ok",
-        last_refreshed_at: now,
-        updated_at: now,
-      }, { onConflict: "repo_id,internal_name" }));
-    }
-    await audit("repo_refresh", "vin_repos", repo.id, null, { plugin_count: discovered.length });
-    await bumpCatalog();
-    await refreshAndRender(`Verified & synced ${discovered.length} plugin(s) from ${repo.name}.`);
+    await audit("repo_test_ok", "vin_repos", repo.id, null, { plugin_count: (res.plugins || []).length });
+    await refreshAndRender(`Repository healthy (${(res.plugins || []).length} plugins available). Click Edit to change selected plugins.`);
   }
 
   const repoForm = h("form", {
     className: "card",
     onsubmit: action(async () => {
+      const now = new Date().toISOString();
+      const serializedPlugins = serializeRepoPlugins(selectedMap, isLive);
       const payload = {
         name: nameIn.value.trim(),
         url: urlIn.value.trim(),
-        country: countryIn.value,
+        country: isLive ? countryIn.value : "",
         language: langIn.value,
         description: descIn.value.trim(),
         enabled: enabledIn.checked,
         repo_type: repoType,
-        updated_at: new Date().toISOString(),
+        plugins: serializedPlugins,
+        updated_at: now,
       };
+      if (pluginsVerified) {
+        payload.last_tested_at = now;
+        payload.last_ok_at = now;
+        payload.last_status = "ok";
+        payload.last_error = "";
+        payload.consecutive_failures = 0;
+      }
+
+      let savedRepoId = editingRepo?.id;
       if (editingRepo) {
         await run(db.from("vin_repos").update(payload).eq("id", editingRepo.id));
-        await audit("repo_update", "vin_repos", editingRepo.id, null, payload);
+        await audit("repo_update", "vin_repos", editingRepo.id, null, { name: payload.name, selected_plugins: serializedPlugins.length });
         ui[editKey] = null;
       } else {
-        await run(db.from("vin_repos").insert(payload));
-        await audit("repo_create", "vin_repos", payload.name, null, payload);
+        const inserted = await run(db.from("vin_repos").insert(payload).select("id").single());
+        savedRepoId = inserted.id;
+        await audit("repo_create", "vin_repos", savedRepoId, null, { name: payload.name, selected_plugins: serializedPlugins.length });
       }
+
+      // Sync ONLY ticked plugins into vin_plugins so PIN assignment matches selected plugins
+      if (savedRepoId) {
+        await run(db.from("vin_plugins").delete().eq("repo_id", savedRepoId));
+        const rows = [];
+        for (const [internalName, set] of selectedMap.entries()) {
+          if (!set || set.size === 0) continue;
+          const meta = loadedPlugins.find((p) => p.internalName === internalName);
+          rows.push({
+            repo_id: savedRepoId,
+            plugin_type: repoType,
+            internal_name: internalName,
+            display_name: meta?.name || internalName,
+            country: isLive ? countryIn.value : "",
+            language: meta?.language || langIn.value || "English",
+            category: isLive ? (set.has("sports") && !set.has("live") ? "Sports" : "Live TV") : "Movies",
+            enabled: true,
+            assignable: true,
+            last_refresh_status: "ok",
+            last_refreshed_at: now,
+            updated_at: now,
+          });
+        }
+        if (rows.length > 0) {
+          await run(db.from("vin_plugins").insert(rows));
+        }
+      }
+
       await bumpCatalog();
-      await refreshAndRender(editingRepo ? "Repository updated." : "Repository added. Click Test & Refresh to sync plugins.");
+      await refreshAndRender(editingRepo
+        ? `Repository updated (${serializedPlugins.length} plugin(s) selected).`
+        : `Repository added (${serializedPlugins.length} plugin(s) selected).`);
     }),
   },
     h("div", { className: "card-head" },
       h("div", {},
         h("h2", {}, editingRepo ? `Edit ${title} Repo` : `Add ${title} Repository`),
         h("p", { className: "muted" }, isLive
-          ? "Managed independently from Movies. Enabling a repo here makes it assignable to PINs without auto-granting it."
-          : "Managed independently from Live TV. Movie repos can never accidentally grant Live TV access."),
+          ? "Step 1: Paste the repo URL, click Load Plugins, and tick Live TV or Sports. Step 2: Assign plugins per PIN under PINs & Users."
+          : "Step 1: Paste the repo URL, click Load Plugins, and tick the Movie plugins you want. Step 2: Assign them per PIN under PINs & Users."),
       ),
       editingRepo ? h("button", { type: "button", className: "btn-ghost btn-sm", onclick: () => { ui[editKey] = null; render(); } }, "Cancel Edit") : null,
     ),
-    h("div", { className: "row" }, field("Repository Name *", nameIn), field("Repository URL (repo.json) *", urlIn)),
-    h("div", { className: "row" }, field("Country", countryIn), field("Default Language", langIn), field("Description", descIn)),
+    h("div", { className: "row" },
+      field("Repository Name *", nameIn),
+      isLive ? field("Country (Live TV, optional)", countryIn) : null,
+      field("Default Language", langIn),
+      field("Description", descIn),
+    ),
+    h("div", { className: "url-row" }, field("Repository URL (repo.json) *", urlIn), loadBtn),
+    pluginPickerBox,
     h("div", { className: "actions actions-between" },
       h("label", { className: "check-pill" }, enabledIn, "Enabled globally"),
-      h("button", { type: "submit", className: "btn-primary" }, editingRepo ? "Update Repository" : "Add Repository"),
+      h("button", { type: "submit", className: "btn-primary" }, editingRepo ? "Save Repository & Plugins" : "Add Repository & Plugins"),
     ),
   );
 
@@ -851,8 +1060,8 @@ function renderCloudstreamTab(repoType) {
       h("table", {},
         h("thead", {}, h("tr", {},
           h("th", {}, "Name"),
-          h("th", {}, "Country / Lang"),
-          h("th", {}, "Plugins"),
+          h("th", {}, isLive ? "Country / Lang" : "Language"),
+          h("th", {}, "Selected Plugins"),
           h("th", {}, "Health"),
           h("th", {}, "Status"),
           h("th", {}, "Actions"),
@@ -860,37 +1069,48 @@ function renderCloudstreamTab(repoType) {
         h("tbody", {},
           repos.length === 0
             ? h("tr", {}, h("td", { colSpan: 6, className: "muted" }, `No ${title} repositories added yet.`))
-            : repos.map((r) => h("tr", {},
-                h("td", {}, h("strong", {}, r.name), h("div", { className: "muted mono" }, r.url)),
-                h("td", {}, `${r.country || "Global"} · ${r.language}`),
-                h("td", {}, `${(r.plugins || []).length}`),
-                h("td", {}, healthBadge(r.last_status, r.last_error), h("div", { className: "muted" }, fmtDateTime(r.last_tested_at))),
-                h("td", {}, r.enabled ? badge("Enabled", "ok") : badge("Disabled", "bad")),
-                h("td", {}, h("div", { className: "actions" },
-                  h("button", { type: "button", className: "btn-sm btn-primary", onclick: action(() => testAndSyncRepo(r)) }, "Test & Refresh"),
-                  h("button", { type: "button", className: "btn-sm", onclick: () => { ui[editKey] = r.id; render(); } }, "Edit"),
-                  h("button", {
-                    type: "button",
-                    className: "btn-sm",
-                    onclick: action(async () => {
-                      await run(db.from("vin_repos").update({ enabled: !r.enabled, updated_at: new Date().toISOString() }).eq("id", r.id));
-                      await audit("repo_toggle", "vin_repos", r.id, { enabled: r.enabled }, { enabled: !r.enabled });
-                      await bumpCatalog();
-                      await refreshAndRender(r.enabled ? "Repository disabled." : "Repository enabled.");
-                    }),
-                  }, r.enabled ? "Disable" : "Enable"),
-                  h("button", {
-                    type: "button",
-                    className: "btn-sm btn-danger",
-                    onclick: () => confirmDialog("Delete Repository?", `Delete "${r.name}" and its synced plugin records?`, "Delete", async () => {
-                      await run(db.from("vin_repos").delete().eq("id", r.id));
-                      await audit("repo_delete", "vin_repos", r.id, { name: r.name }, null);
-                      await bumpCatalog();
-                      await refreshAndRender("Repository deleted.");
-                    }),
-                  }, "Delete"),
-                )),
-              )),
+            : repos.map((r) => {
+                const parsed = parseRepoPlugins(r.plugins || [], isLive);
+                let pluginSummary;
+                if (isLive) {
+                  let lv = 0; let sp = 0;
+                  for (const s of parsed.values()) { if (s.has("live")) lv++; if (s.has("sports")) sp++; }
+                  pluginSummary = `${lv} Live TV · ${sp} Sports`;
+                } else {
+                  pluginSummary = `${parsed.size} plugin(s)`;
+                }
+                return h("tr", {},
+                  h("td", {}, h("strong", {}, r.name), h("div", { className: "muted mono" }, r.url)),
+                  h("td", {}, isLive ? `${r.country || "Global"} · ${r.language}` : r.language),
+                  h("td", {}, pluginSummary),
+                  h("td", {}, healthBadge(r.last_status, r.last_error), h("div", { className: "muted" }, fmtDateTime(r.last_tested_at))),
+                  h("td", {}, r.enabled ? badge("Enabled", "ok") : badge("Disabled", "bad")),
+                  h("td", {}, h("div", { className: "actions" },
+                    h("button", { type: "button", className: "btn-sm btn-primary", onclick: () => { ui[editKey] = r.id; render(); } }, "Edit / Select Plugins"),
+                    h("button", { type: "button", className: "btn-sm", onclick: action(() => testRepoHealth(r)) }, "Test Health"),
+                    h("button", {
+                      type: "button",
+                      className: "btn-sm",
+                      onclick: action(async () => {
+                        await run(db.from("vin_repos").update({ enabled: !r.enabled, updated_at: new Date().toISOString() }).eq("id", r.id));
+                        await audit("repo_toggle", "vin_repos", r.id, { enabled: r.enabled }, { enabled: !r.enabled });
+                        await bumpCatalog();
+                        await refreshAndRender(r.enabled ? "Repository disabled." : "Repository enabled.");
+                      }),
+                    }, r.enabled ? "Disable" : "Enable"),
+                    h("button", {
+                      type: "button",
+                      className: "btn-sm btn-danger",
+                      onclick: () => confirmDialog("Delete Repository?", `Delete "${r.name}" and its synced plugin records?`, "Delete", async () => {
+                        await run(db.from("vin_repos").delete().eq("id", r.id));
+                        await audit("repo_delete", "vin_repos", r.id, { name: r.name }, null);
+                        await bumpCatalog();
+                        await refreshAndRender("Repository deleted.");
+                      }),
+                    }, "Delete"),
+                  )),
+                );
+              }),
         ),
       ),
     ),
