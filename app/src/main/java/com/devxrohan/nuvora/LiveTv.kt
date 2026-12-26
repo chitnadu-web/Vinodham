@@ -669,7 +669,8 @@ internal fun LiveTvScreen(
                     }
                 }
             }
-            Box(Modifier.weight(1f)) {
+            Spacer(Modifier.weight(1f))
+            Box(Modifier.widthIn(min = 180.dp, max = if (remote) 320.dp else 240.dp)) {
                 CatalogSearchBox(
                     query = search, label = "Search channels", requester = searchFocus, autoFocus = false,
                     change = { search = it }, submit = { search = it.trim(); focus.clearFocus() }, options = null,

@@ -210,6 +210,7 @@ internal fun VinodhamBrowseScreen(
     artwork: TmdbService,
     tmdbKey: String,
     heroActions: HeroActions<ProviderTitle>? = null,
+    onSearch: (() -> Unit)? = null,
     continueWatching: @Composable () -> Unit,
     open: (ProviderTitle) -> Unit,
 ) {
@@ -354,8 +355,43 @@ internal fun VinodhamBrowseScreen(
         }
 
         item(key = "languages") {
-            Box(Modifier.padding(horizontal = horizontalPad)) {
-                FilterRow("Language", languages, language) { picked = it }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = horizontalPad),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(Modifier.weight(1f)) {
+                    FilterRow("Language", languages, language) { picked = it }
+                }
+                if (onSearch != null) {
+                    val searchShape = RoundedCornerShape(50)
+                    Surface(
+                        onClick = onSearch,
+                        shape = searchShape,
+                        color = VinodhamColors.GlassBar,
+                        border = BorderStroke(1.dp, VinodhamColors.Border),
+                        modifier = Modifier.tvFocusHighlight(searchShape),
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = if (remote) 12.dp else 10.dp, vertical = if (remote) 5.dp else 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                painterResource(R.drawable.ic_nav_search),
+                                contentDescription = "Search movies",
+                                tint = VinodhamColors.TextPrimary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                "Search movies",
+                                style = if (remote) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = VinodhamColors.TextPrimary,
+                            )
+                        }
+                    }
+                }
             }
         }
 
