@@ -164,7 +164,7 @@ async function bumpCatalog() {
   try { await db.rpc("vin_bump_catalog_version"); } catch { /* ignore */ }
 }
 
-async function testUrlServerSide(url, mode) {
+async function testUrlServerSide(url, mode, extra = {}) {
   const { data: sess } = await db.auth.getSession();
   const token = sess?.session?.access_token;
   if (!token) throw new Error("Session expired. Please sign in again.");
@@ -175,7 +175,7 @@ async function testUrlServerSide(url, mode) {
       "Authorization": `Bearer ${token}`,
       "apikey": SUPABASE_KEY,
     },
-    body: JSON.stringify({ url, mode }),
+    body: JSON.stringify({ url, mode, ...extra }),
   });
   const body = await resp.json().catch(() => ({ ok: false, error: `HTTP ${resp.status}` }));
   if (!resp.ok && !body.error) body.error = `HTTP ${resp.status}`;
@@ -801,6 +801,7 @@ function renderCloudstreamTab(repoType) {
   }).filter((p) => p.internalName);
   let pluginFilter = "";
   let pluginsVerified = false;
+  const verifyResults = new Map();
 
   const countBadge = h("span", { className: "badge" });
   const pluginListEl = h("div", { className: "plugin-list" });
@@ -853,6 +854,14 @@ function renderCloudstreamTab(repoType) {
       if (p.tvTypes && p.tvTypes.length) subtitleParts.push(p.tvTypes.join(", "));
       if (p.language) subtitleParts.push(p.language);
 
+      const badges = [];
+      if (p.status === 0) badges.push(badge("Down (status 0)", "bad"));
+      else if (isLive && p.tvTypes && p.tvTypes.length && !p.tvTypes.some((t) => t.toLowerCase() === "live")) {
+        badges.push(badge("Non-Live type", "warn"));
+      }
+      const vr = verifyResults.get(key.toLowerCase());
+      if (vr) badges.push(badge(vr.ok ? "✓ .cs3 OK" : `✕ ${vr.reason}`, vr.ok ? "ok" : "bad"));
+
       let controls;
       if (isLive) {
         const makeSectionCheck = (tag, label) => {
@@ -887,7 +896,7 @@ function renderCloudstreamTab(repoType) {
 
       return h("div", { className: "plugin-row" },
         h("div", {},
-          h("strong", {}, p.name || p.internalName),
+          h("div", { className: "actions" }, h("strong", {}, p.name || p.internalName), ...badges),
           subtitleParts.length ? h("div", { className: "muted" }, subtitleParts.join(" · ")) : null,
         ),
         controls,
@@ -906,18 +915,39 @@ function renderCloudstreamTab(repoType) {
       const res = await testUrlServerSide(u, "cloudstream");
       if (!res.ok) throw new Error(res.error || "Could not load plugins from repository.");
       loadedPlugins = res.plugins || [];
+      verifyResults.clear();
       pluginsVerified = true;
       if (!nameIn.value.trim() && res.repoName) nameIn.value = res.repoName;
       renderPluginList();
-      toast(`Loaded ${loadedPlugins.length} plugin(s). Tick the ones you want and click Save.`);
+      toast(`Loaded ${loadedPlugins.length} plugin(s). Tick the ones you want and click Verify Selected or Save.`);
     }),
   }, "Load Plugins");
+
+  const verifySelectedBtn = h("button", {
+    type: "button",
+    className: "btn-sm btn-primary",
+    onclick: action(async () => {
+      const u = urlIn.value.trim();
+      if (!u) throw new Error("Enter a Repository URL first.");
+      const selectedNames = Array.from(selectedMap.keys());
+      if (!selectedNames.length) throw new Error("Tick at least one plugin to verify.");
+      const res = await testUrlServerSide(u, "verify-plugins", { plugins: selectedNames });
+      verifyResults.clear();
+      for (const r of res.results || []) {
+        verifyResults.set(String(r.internalName || "").toLowerCase(), r);
+      }
+      renderPluginList();
+      if (res.ok) toast(`All ${res.passed}/${res.total} selected plugin(s) verified (.cs3 reachable & active).`);
+      else toast(`${res.passed || 0}/${res.total || selectedNames.length} plugins passed — see red badges for failures.`, "error");
+    }),
+  }, "Verify Selected (.cs3)");
 
   const untickBtn = h("button", {
     type: "button",
     className: "btn-sm",
     onclick: () => {
       selectedMap.clear();
+      verifyResults.clear();
       renderPluginList();
     },
   }, "Untick All");
@@ -932,25 +962,51 @@ function renderCloudstreamTab(repoType) {
       ),
       countBadge,
     ),
-    h("div", { className: "toolbar mt-sm" }, filterIn, untickBtn),
+    h("div", { className: "toolbar mt-sm" }, filterIn, verifySelectedBtn, untickBtn),
     pluginListEl,
   );
 
   async function testRepoHealth(repo) {
-    const res = await testUrlServerSide(repo.url, "cloudstream");
+    const selectedNames = Array.from(parseRepoPlugins(repo.plugins || [], isLive).keys());
     const now = new Date().toISOString();
+    const res = selectedNames.length
+      ? await testUrlServerSide(repo.url, "verify-plugins", { plugins: selectedNames })
+      : await testUrlServerSide(repo.url, "cloudstream");
+
     if (!res.ok) {
+      const failedList = (res.results || []).filter((r) => !r.ok);
+      const errSummary = failedList.length
+        ? `${failedList.length}/${res.total} selected plugins failed: ${failedList.map((f) => `${f.internalName} (${f.reason})`).join("; ")}`
+        : String(res.error || "Validation failed");
       await run(db.from("vin_repos").update({
         last_tested_at: now,
         last_status: "error",
-        last_error: String(res.error || "Validation failed").slice(0, 240),
+        last_error: errSummary.slice(0, 240),
         consecutive_failures: (repo.consecutive_failures || 0) + 1,
         updated_at: now,
       }).eq("id", repo.id));
       await refreshAndRender();
-      toast(`Test failed: ${res.error || "Unknown error"}`, "error");
+      if (res.results && res.results.length) {
+        openModal(h("div", {},
+          h("div", { className: "card-head" },
+            h("div", {}, h("h2", {}, `Plugin Verification — ${repo.name}`), h("p", { className: "muted" }, `${res.passed}/${res.total} selected plugins are reachable and active.`)),
+            h("button", { type: "button", className: "btn-ghost btn-sm", onclick: closeModal }, "Close"),
+          ),
+          h("div", { className: "table-wrap" }, h("table", {},
+            h("thead", {}, h("tr", {}, h("th", {}, "Plugin"), h("th", {}, "Types"), h("th", {}, "Result"))),
+            h("tbody", {}, res.results.map((r) => h("tr", {},
+              h("td", {}, h("strong", {}, r.name || r.internalName), h("div", { className: "muted mono" }, r.internalName)),
+              h("td", {}, (r.tvTypes || []).join(", ") || "—"),
+              h("td", {}, badge(r.ok ? "✓ .cs3 OK" : r.reason, r.ok ? "ok" : "bad")),
+            ))),
+          )),
+        ), true);
+      } else {
+        toast(`Test failed: ${res.error || "Unknown error"}`, "error");
+      }
       return;
     }
+
     await run(db.from("vin_repos").update({
       last_tested_at: now,
       last_ok_at: now,
@@ -959,8 +1015,10 @@ function renderCloudstreamTab(repoType) {
       consecutive_failures: 0,
       updated_at: now,
     }).eq("id", repo.id));
-    await audit("repo_test_ok", "vin_repos", repo.id, null, { plugin_count: (res.plugins || []).length });
-    await refreshAndRender(`Repository healthy (${(res.plugins || []).length} plugins available). Click Edit to change selected plugins.`);
+    await audit("repo_verify_ok", "vin_repos", repo.id, null, { passed: res.passed || res.pluginCount || 0 });
+    await refreshAndRender(selectedNames.length
+      ? `Verified ${res.passed}/${res.total} selected plugin(s) in ${repo.name} — all .cs3 packages reachable & active.`
+      : `Repository healthy (${res.pluginCount || 0} plugins available). Click Edit / Select Plugins to choose plugins.`);
   }
 
   const repoForm = h("form", {

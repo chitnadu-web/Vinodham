@@ -233,11 +233,57 @@ function validateM3u(text: string, contentType: string): { ok: boolean; channels
   return { ok: true, channels: Math.max(extinfCount, streamUrlCount) };
 }
 
+async function safeHeadCheck(rawUrl: string): Promise<{ ok: boolean; status: number; bytes: number; error?: string }> {
+  let currentUrl = rawUrl;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const safeUrl = await assertSafeUrl(currentUrl);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    let resp: Response;
+    try {
+      resp = await fetch(safeUrl.toString(), {
+        method: "HEAD",
+        redirect: "manual",
+        signal: controller.signal,
+        headers: { "User-Agent": "VinodhamAdminValidator/1.0" },
+      });
+      if (resp.status === 405 || resp.status === 501) {
+        resp = await fetch(safeUrl.toString(), {
+          method: "GET",
+          redirect: "manual",
+          signal: controller.signal,
+          headers: { "User-Agent": "VinodhamAdminValidator/1.0", "Range": "bytes=0-0" },
+        });
+      }
+    } catch (err) {
+      clearTimeout(timer);
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return { ok: false, status: 0, bytes: 0, error: "Timeout" };
+      }
+      return { ok: false, status: 0, bytes: 0, error: "Network error" };
+    }
+    clearTimeout(timer);
+
+    if (resp.status >= 300 && resp.status < 400) {
+      const location = resp.headers.get("location");
+      if (!location) return { ok: false, status: resp.status, bytes: 0, error: "Bad redirect" };
+      if (hop === MAX_REDIRECTS) return { ok: false, status: resp.status, bytes: 0, error: "Too many redirects" };
+      currentUrl = new URL(location, safeUrl).toString();
+      continue;
+    }
+
+    const len = Number(resp.headers.get("content-length") || "0");
+    const ok = resp.status >= 200 && resp.status < 300;
+    return { ok, status: resp.status, bytes: len, error: ok ? undefined : `HTTP ${resp.status}` };
+  }
+  return { ok: false, status: 0, bytes: 0, error: "Too many redirects" };
+}
+
 async function validateCloudstream(url: string): Promise<{
   ok: boolean;
   repoName?: string;
   pluginCount: number;
-  plugins: Array<{ internalName: string; name: string; status: number; tvTypes: string[]; language: string }>;
+  plugins: Array<{ internalName: string; name: string; status: number; tvTypes: string[]; language: string; pluginUrl: string }>;
   reason?: string;
 }> {
   const res = await safeFetchText(url, MAX_JSON_BYTES);
@@ -251,7 +297,7 @@ async function validateCloudstream(url: string): Promise<{
     return { ok: false, pluginCount: 0, plugins: [], reason: "Response is not valid JSON" };
   }
 
-  const pluginMap = new Map<string, { internalName: string; name: string; status: number; tvTypes: string[]; language: string }>();
+  const pluginMap = new Map<string, { internalName: string; name: string; status: number; tvTypes: string[]; language: string; pluginUrl: string }>();
   const addPluginList = (arr: unknown) => {
     if (!Array.isArray(arr)) return;
     for (const item of arr) {
@@ -262,7 +308,8 @@ async function validateCloudstream(url: string): Promise<{
         const status = Number(obj.status ?? 1);
         const tvTypes = Array.isArray(obj.tvTypes) ? obj.tvTypes.map((t) => String(t).trim()).filter(Boolean) : [];
         const language = String(obj.language || "").trim();
-        if (internalName) pluginMap.set(internalName.toLowerCase(), { internalName, name, status, tvTypes, language });
+        const pluginUrl = String(obj.url || "").trim();
+        if (internalName) pluginMap.set(internalName.toLowerCase(), { internalName, name, status, tvTypes, language, pluginUrl });
       }
     }
   };
@@ -330,7 +377,7 @@ Deno.serve(async (req) => {
   }
 
   // 2. Parse and validate request body
-  let body: { url?: string; mode?: string };
+  let body: { url?: string; mode?: string; plugins?: string[] };
   try {
     body = await req.json();
   } catch {
@@ -341,8 +388,8 @@ Deno.serve(async (req) => {
   if (!url || url.length > 2048) {
     return jsonResponse({ ok: false, error: "A valid URL (max 2048 chars) is required" }, 400);
   }
-  if (mode !== "m3u" && mode !== "cloudstream") {
-    return jsonResponse({ ok: false, error: "mode must be 'm3u' or 'cloudstream'" }, 400);
+  if (mode !== "m3u" && mode !== "cloudstream" && mode !== "verify-plugins") {
+    return jsonResponse({ ok: false, error: "mode must be 'm3u', 'cloudstream', or 'verify-plugins'" }, 400);
   }
 
   // 3. Execute SSRF-protected fetch & validation
@@ -360,6 +407,39 @@ Deno.serve(async (req) => {
         channelCount: check.channels,
         error: check.reason || null,
       });
+    } else if (mode === "verify-plugins") {
+      const check = await validateCloudstream(url);
+      if (!check.ok) {
+        return jsonResponse({ ok: false, error: check.reason || "Could not load repository", results: [] });
+      }
+      const requested = Array.isArray(body.plugins)
+        ? body.plugins.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 30)
+        : [];
+      const byLower = new Map(check.plugins.map((p) => [p.internalName.toLowerCase(), p]));
+      const results = await Promise.all(requested.map(async (internalName) => {
+        const meta = byLower.get(internalName.toLowerCase());
+        if (!meta) {
+          return { internalName, ok: false, reason: "Not found in repository (removed or renamed)" };
+        }
+        if (meta.status === 0) {
+          return { internalName: meta.internalName, name: meta.name, ok: false, status: meta.status, tvTypes: meta.tvTypes, reason: "Marked Down (status 0) by repo author" };
+        }
+        if (!meta.pluginUrl) {
+          return { internalName: meta.internalName, name: meta.name, ok: false, status: meta.status, tvTypes: meta.tvTypes, reason: "Missing .cs3 download URL" };
+        }
+        const head = await safeHeadCheck(meta.pluginUrl);
+        return {
+          internalName: meta.internalName,
+          name: meta.name,
+          ok: head.ok,
+          status: meta.status,
+          httpStatus: head.status,
+          tvTypes: meta.tvTypes,
+          reason: head.ok ? "Reachable (.cs3 OK)" : (head.error || `HTTP ${head.status}`),
+        };
+      }));
+      const passed = results.filter((r) => r.ok).length;
+      return jsonResponse({ ok: passed === results.length && results.length > 0, passed, total: results.length, results });
     } else {
       const check = await validateCloudstream(url);
       return jsonResponse({
