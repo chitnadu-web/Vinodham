@@ -41,13 +41,15 @@ export function classifyDevice(agent, hints = {}) {
 
 export function releasePackages(release) {
   const packages = new Map();
-  if (release?.draft || release?.prerelease || !/^v?\d+\.\d+\.\d+$/i.test(release?.tag_name ?? '')) return packages;
-  const prefix = 'https://github.com/devxrohan/Nuvora/releases/download/';
+  if (!release || release.draft) return packages;
+  const prefix = 'https://github.com/chitnadu-web/Vinodham/releases/download/';
   for (const asset of Array.isArray(release.assets) ? release.assets : []) {
     if (asset.state !== 'uploaded' || !/\.apk$/i.test(asset.name ?? '')) continue;
     if (asset.browser_download_url !== prefix + encodeURIComponent(release.tag_name) + '/' + encodeURIComponent(asset.name)) continue;
-    const name = asset.name.toLowerCase().replace('arm64_v8a', 'arm64-v8a').replace('armeabi_v7a', 'armeabi-v7a').replace('x86-64', 'x86_64');
-    const abi = Object.keys(abiNames).find(key => new RegExp('(?:^|[-_.])' + key + '(?=[-.]|$)').test(name));
+    const name = asset.name.toLowerCase();
+    const abi = name.includes('64bit') || name.includes('arm64') ? 'arm64-v8a'
+      : name.includes('32bit') || name.includes('armeabi') ? 'armeabi-v7a'
+        : null;
     if (abi && !packages.has(abi)) packages.set(abi, asset);
   }
   return packages;

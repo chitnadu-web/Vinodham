@@ -1,6 +1,6 @@
-import { abiNames, classifyDevice, minimumAndroid, recommendedPackage, releasePackages } from './device.mjs?v=3';
+import { abiNames, classifyDevice, minimumAndroid, recommendedPackage, releasePackages } from './device.mjs?v=4';
 
-const releaseApi = 'https://api.github.com/repos/devxrohan/Nuvora/releases/latest';
+const releaseApi = 'https://api.github.com/repos/chitnadu-web/Vinodham/releases?per_page=1';
 const callToAction = document.querySelector('#download');
 const downloadInfo = document.querySelector('#download-info');
 const fallback = { href: callToAction.href, info: downloadInfo.textContent };
@@ -36,9 +36,10 @@ async function latestRelease() {
   const timeout = setTimeout(() => controller.abort(), 6500);
   try {
     const response = await fetch(releaseApi, { signal: controller.signal });
-    if (response.status === 404) return { message: 'The first stable release is pending.' };
+    if (response.status === 404) return { message: 'No releases published yet.' };
     if (!response.ok) throw new Error('Release feed unavailable');
-    const release = await response.json();
+    const list = await response.json();
+    const release = Array.isArray(list) ? list[0] : list;
     const packages = releasePackages(release);
     return { packages, message: packages.size ? release.tag_name : 'No signed APKs are listed yet.' };
   } catch {
