@@ -19,7 +19,7 @@ class VinodhamUpdateAndCatalogTest {
         val valid = VinodhamUpdateInfo(
             code = 152,
             name = "1.2.0",
-            url = "https://github.com/chitnadu-web/Vinodham/releases/download/build-152/Vinodham-64bit.apk",
+            url = "https://github.com/airys-it/Vinodham/releases/download/build-152/Vinodham-64bit.apk",
             notes = "Security release",
             enabled = true,
         )
@@ -49,9 +49,9 @@ class VinodhamUpdateAndCatalogTest {
 
     @Test
     fun resolveApkUrl_swapsKnownFilenamesByAbi() {
-        val base = "https://github.com/chitnadu-web/Vinodham/releases/download/build-152/Vinodham-64bit.apk"
+        val base = "https://github.com/airys-it/Vinodham/releases/download/build-152/Vinodham-64bit.apk"
         assertEquals(
-            "https://github.com/chitnadu-web/Vinodham/releases/download/build-152/Vinodham-32bit.apk",
+            "https://github.com/airys-it/Vinodham/releases/download/build-152/Vinodham-32bit.apk",
             VinodhamUpdate.resolveApkUrl(base, "armeabi-v7a"),
         )
         assertEquals(base, VinodhamUpdate.resolveApkUrl(base, "arm64-v8a"))

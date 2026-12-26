@@ -1,6 +1,6 @@
 import { abiNames, classifyDevice, minimumAndroid, recommendedPackage, releasePackages } from './device.mjs?v=4';
 
-const releaseApi = 'https://api.github.com/repos/chitnadu-web/Vinodham/releases?per_page=1';
+const releaseApi = 'https://api.github.com/repos/airys-it/Vinodham/releases?per_page=1';
 const callToAction = document.querySelector('#download');
 const downloadInfo = document.querySelector('#download-info');
 const fallback = { href: callToAction.href, info: downloadInfo.textContent };
