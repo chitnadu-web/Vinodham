@@ -35,21 +35,50 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** An update the admin published in Supabase (vin_app_version). */
-internal data class VinodhamUpdateInfo(val code: Long, val name: String, val url: String, val notes: String)
+/** An update the admin published in Supabase (vin_app_updates / vin_app_version). */
+internal data class VinodhamUpdateInfo(
+    val code: Long,
+    val name: String,
+    val url: String,
+    val notes: String,
+    val abi: String = "arm64-v8a",
+    val minSupportedVersion: Long = 1L,
+    val mandatory: Boolean = false,
+    val enabled: Boolean = true,
+)
 
 internal object VinodhamUpdate {
+    fun detectDeviceAbi(supported64BitAbis: Array<String> = Build.SUPPORTED_64_BIT_ABIS): String =
+        if (supported64BitAbis.any { it.equals("arm64-v8a", ignoreCase = true) }) "arm64-v8a" else "armeabi-v7a"
+
     fun installedCode(context: Context): Long = runCatching {
         PackageInfoCompat.getLongVersionCode(context.packageManager.getPackageInfo(context.packageName, 0))
     }.getOrDefault(0L)
 
-    /** The published release when it is newer than the installed app, otherwise null. */
-    suspend fun latest(): VinodhamUpdateInfo? {
-        val json = VinodhamAccess.latestVersion() ?: return null
-        return VinodhamUpdateInfo(
-            json.optLong("version_code"), json.optString("version_name"),
-            json.optString("download_url"), json.optString("notes"),
+    internal fun parseUpdateInfo(json: org.json.JSONObject, defaultAbi: String = detectDeviceAbi()): VinodhamUpdateInfo =
+        VinodhamUpdateInfo(
+            code = json.optLong("version_code"),
+            name = json.optString("version_name"),
+            url = json.optString("download_url"),
+            notes = json.optString("notes"),
+            abi = json.optString("abi").ifBlank { defaultAbi },
+            minSupportedVersion = json.optLong("min_supported_version", 1L).coerceAtLeast(1L),
+            mandatory = json.optBoolean("mandatory", false),
+            enabled = json.optBoolean("enabled", true),
         )
+
+    internal fun shouldOfferUpdate(info: VinodhamUpdateInfo, installedVersionCode: Long): Boolean =
+        info.enabled && info.url.startsWith("https://") && info.code > installedVersionCode
+
+    internal fun isMandatoryUpdate(info: VinodhamUpdateInfo, installedVersionCode: Long): Boolean =
+        shouldOfferUpdate(info, installedVersionCode) &&
+            (info.mandatory || installedVersionCode < info.minSupportedVersion)
+
+    /** The published release for this device's ABI, or null when unreachable. */
+    suspend fun latest(): VinodhamUpdateInfo? {
+        val abi = detectDeviceAbi()
+        val json = VinodhamAccess.latestVersion(abi) ?: return null
+        return parseUpdateInfo(json, abi)
     }
 
     fun installedName(context: Context): String = runCatching {
@@ -58,11 +87,11 @@ internal object VinodhamUpdate {
 
     suspend fun check(context: Context): VinodhamUpdateInfo? {
         val info = latest() ?: return null
-        return info.takeIf { it.url.startsWith("https://") && it.code > installedCode(context) }
+        return info.takeIf { shouldOfferUpdate(it, installedCode(context)) }
     }
 
-    private fun resolveApkUrl(rawUrl: String): String {
-        val is64Bit = Build.SUPPORTED_64_BIT_ABIS.any { it.equals("arm64-v8a", ignoreCase = true) }
+    internal fun resolveApkUrl(rawUrl: String, abi: String = detectDeviceAbi()): String {
+        val is64Bit = abi.equals("arm64-v8a", ignoreCase = true)
         val targetFile = if (is64Bit) "Vinodham-64bit.apk" else "Vinodham-32bit.apk"
         val fileName = rawUrl.substringAfterLast('/')
         return if (fileName in setOf(
@@ -171,12 +200,23 @@ internal fun VinodhamUpdateDialog(info: VinodhamUpdateInfo, onDismiss: () -> Uni
         }
     }
 
+    val installed = remember { VinodhamUpdate.installedCode(context) }
+    val mandatory = VinodhamUpdate.isMandatoryUpdate(info, installed)
+
     AlertDialog(
-        onDismissRequest = { if (progress == null) onDismiss() },
+        onDismissRequest = { if (progress == null && !mandatory) onDismiss() },
         containerColor = VinodhamColors.SurfaceElevated,
-        title = { Text("Update available · ${info.name}", color = VinodhamColors.TextPrimary) },
+        title = {
+            Text(
+                if (mandatory) "Required update · ${info.name}" else "Update available · ${info.name}",
+                color = VinodhamColors.TextPrimary,
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (mandatory) {
+                    Text("This update is required to continue using Vinodham.", color = VinodhamColors.AmberSoft, style = MaterialTheme.typography.bodySmall)
+                }
                 if (info.notes.isNotBlank()) Text(info.notes, color = VinodhamColors.TextMuted, style = MaterialTheme.typography.bodyMedium)
                 progress?.let {
                     LinearProgressIndicator(progress = { it }, modifier = Modifier.fillMaxWidth(), color = VinodhamColors.Crimson)
@@ -190,7 +230,9 @@ internal fun VinodhamUpdateDialog(info: VinodhamUpdateInfo, onDismiss: () -> Uni
             TextButton(onClick = { start() }, enabled = progress == null) { Text("Update", color = VinodhamColors.Crimson) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, enabled = progress == null) { Text("Later", color = VinodhamColors.TextMuted) }
+            if (!mandatory) {
+                TextButton(onClick = onDismiss, enabled = progress == null) { Text("Later", color = VinodhamColors.TextMuted) }
+            }
         },
     )
 }
@@ -210,7 +252,7 @@ internal fun VinodhamUpdateStatusDialog(onDismiss: () -> Unit) {
         latest = runCatching { VinodhamUpdate.latest() }.getOrNull()
         loading = false
     }
-    val newer = latest?.let { it.code > installed && it.url.startsWith("https://") } == true
+    val newer = latest?.let { VinodhamUpdate.shouldOfferUpdate(it, installed) } == true
 
     AlertDialog(
         onDismissRequest = { if (progress == null) onDismiss() },

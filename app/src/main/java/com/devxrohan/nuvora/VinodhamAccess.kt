@@ -19,11 +19,23 @@ import java.net.URL
  * publishable key; every table is closed to it. The server decides which playlists and repositories a PIN may use.
  */
 internal object VinodhamAccess {
-    data class Country(val name: String, val keywords: List<String>, val hasLanguages: Boolean)
+    data class Country(
+        val name: String,
+        val keywords: List<String>,
+        val hasLanguages: Boolean,
+        val languages: List<String> = emptyList(),
+    )
     data class Playlist(val id: String, val name: String, val url: String, val category: String, val language: String, val country: String = "")
     /** [plugins] maps each ticked plugin to the sections the admin wants it in. */
-    data class Repo(val id: String, val name: String, val url: String, val language: String,
-        val plugins: Map<String, Set<ContentArea>>, val country: String = "")
+    data class Repo(
+        val id: String,
+        val name: String,
+        val url: String,
+        val language: String,
+        val plugins: Map<String, Set<ContentArea>>,
+        val country: String = "",
+        val repoType: String = "live",
+    )
     /**
      * [onlyLanguages] is what the admin ticked for this PIN; empty means every language.
      * [onlyCategories] is the ordered Live TV categories enabled for this PIN; empty means default.
@@ -38,6 +50,9 @@ internal object VinodhamAccess {
         val onlyProviders: List<String> = emptyList(),
         val countries: List<Country> = emptyList(),
         val userName: String = "",
+        val catalogVersion: Long = 1L,
+        val movieLanguages: List<String> = emptyList(),
+        val movieCategories: List<String> = emptyList(),
     ) {
         /** Only languages that actually have content for this PIN. */
         val languages: List<String> get() = (playlists.map { it.language } + repos.map { it.language }).distinct().sorted()
@@ -85,10 +100,15 @@ internal object VinodhamAccess {
         }
     }
 
-    /** The latest published app version, or null when it can't be read. */
-    suspend fun latestVersion(): JSONObject? = try { rpc("vin_get_app_version", JSONObject()) } catch (_: Exception) { null }
+    /** The latest published app version for [abi], or null when it can't be read. */
+    suspend fun latestVersion(abi: String = VinodhamUpdate.detectDeviceAbi()): JSONObject? = try {
+        rpc("vin_get_app_version", JSONObject().put("p_abi", abi))
+    } catch (_: Exception) {
+        // Fallback for older Supabase schemas that still have 0-arg vin_get_app_version()
+        try { rpc("vin_get_app_version", JSONObject()) } catch (_: Exception) { null }
+    }
 
-    private fun parseCatalog(json: JSONObject): Catalog {
+    internal fun parseCatalog(json: JSONObject): Catalog {
         fun <T> JSONArray?.mapObjects(block: (JSONObject) -> T): List<T> =
             if (this == null) emptyList() else (0 until length()).map { block(getJSONObject(it)) }
         fun JSONArray?.toStringList(capitalize: Boolean = false): List<String> =
@@ -106,7 +126,7 @@ internal object VinodhamAccess {
                 val plugins = it.optJSONArray("plugins") ?: JSONArray()
                 Repo(it.getString("id"), it.getString("name"), it.getString("url"), it.getString("language"),
                     (0 until plugins.length()).associate { parsePlugin(plugins.getString(it)) },
-                    it.optString("country"))
+                    it.optString("country"), it.optString("repo_type", "live"))
             },
             onlyLanguages = json.optJSONArray("languages").toStringList(capitalize = true),
             onlyCategories = json.optJSONArray("categories").toStringList(capitalize = false),
@@ -114,9 +134,13 @@ internal object VinodhamAccess {
             countries = json.optJSONArray("countries").mapObjects {
                 val name = it.optString("name").trim()
                 val kws = it.optString("keywords").split(',').map { k -> k.trim() }.filter { k -> k.isNotEmpty() }
-                Country(name, kws, it.optBoolean("has_languages", name.equals("India", ignoreCase = true)))
+                val langs = it.optJSONArray("languages").toStringList(capitalize = true)
+                Country(name, kws, it.optBoolean("has_languages", name.equals("India", ignoreCase = true)), langs)
             }.filter { it.name.isNotBlank() },
             userName = json.optString("user_name").trim(),
+            catalogVersion = json.optLong("catalog_version", 1L),
+            movieLanguages = json.optJSONArray("movie_languages").toStringList(capitalize = true),
+            movieCategories = json.optJSONArray("movie_categories").toStringList(capitalize = false),
         )
     }
 
